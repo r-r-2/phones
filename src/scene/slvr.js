@@ -3,39 +3,17 @@
 // (x from the left edge, y from the top edge, as seen from the side being drawn).
 
 import * as THREE from 'three';
-import { SVGLoader } from 'three/examples/jsm/loaders/SVGLoader.js';
-import { lens, flatShape, archedShape } from './phone.js';
-import { LOGO_PATHS } from '../logos.js';
-
-// local copy: phone.js imports this module, so its MM isn't initialised yet when this file runs
-const MM = 0.001;
+import { MM, canvasTexture, roundRectPath as rrect, flatShape, archedShape, photoMm, lens, chrome as chromeMat, batwing } from './kit.js';
 
 // Outline: the top and bottom edges are gentle arcs, the sides are straight.
 export const SLVR_OUTLINE = { top: 4.0 * MM, bot: 3.7 * MM, cvTop: 7.8 * MM, cvBot: 8.2 * MM, ch: 2.5 * MM };
-// Rounded sides (the body is a soft pill in cross-section, not a flat slab).
 // Sides: flat walls with a small rounded edge (the phone is a thin slab, not a pill).
 export const SLVR_SIDE = { bev: 1.3 * MM, bs: 0.9 * MM };
 // Screen (LCD) placement: side, top, bottom bezels in mm.
 export const SLVR_BEZELS = [9.05, 18.5, 55.5];
 
 const PX = 24; // canvas pixels per millimetre
-
-function canvasTex(wmm, hmm, draw) {
-  const c = document.createElement('canvas');
-  c.width = Math.round(wmm * PX); c.height = Math.round(hmm * PX);
-  const g = c.getContext('2d');
-  g.scale(PX, PX); // draw in millimetres
-  draw(g);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
-
-function rrect(g, x, y, w, h, r) {
-  g.beginPath();
-  g.roundRect(x, y, w, h, r);
-}
+const canvasTex = (wmm, hmm, draw) => canvasTexture(wmm, hmm, draw, { px: PX }); // drawn in mm
 
 /** A tapered speaker slot (thick in the middle, pointed at the ends, slightly smiling). */
 function slot(g, x0, x1, y, th, lift) {
@@ -184,26 +162,8 @@ function backTexture(W, H) {
   });
 }
 
-const chrome = () => {
-  // a touch of emission stands in for the bright studio reflections chrome shows in real photos
-  const m = new THREE.MeshStandardMaterial({ color: '#f1f3f7', metalness: 1, roughness: 0.08, emissive: '#8a8e96', emissiveIntensity: 0.35 });
-  m.userData.envScale = 1.5; // polished chrome: brighter than the phone's satin metal
-  return m;
-};
-
-/**
- * The batwing "M" on its own. Simple Icons draws the mark as a disc with the M cut out,
- * so take the cut-outs (holes) as shapes: that gives a dark M to sit on a chrome disc.
- */
-function batwing(size) {
-  const data = new SVGLoader().parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${LOGO_PATHS.motorola}"/></svg>`);
-  const shapes = data.paths.flatMap((p) => SVGLoader.createShapes(p));
-  const holes = shapes.flatMap((sh) => sh.holes.map((h) => new THREE.Shape(h.getPoints(24))));
-  const geo = new THREE.ShapeGeometry(holes.length ? holes : shapes, 16);
-  geo.translate(-12, -12, 0);
-  geo.scale(size / 24, -size / 24, 1); // SVG is y-down
-  return geo;
-}
+// polished chrome: brighter than the phone's satin metal
+const chrome = () => chromeMat('#f1f3f7', 0.08, '#8a8e96', 0.35, 1.5);
 
 /** Chrome disc with the batwing mark, as on the front and the back of the phone. */
 function emblem(radius, thick, facing) {
@@ -211,7 +171,10 @@ function emblem(radius, thick, facing) {
   const disc = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 1.03, thick, 64), chrome());
   disc.rotation.x = Math.PI / 2;
   grp.add(disc);
-  const mark = new THREE.Mesh(batwing(radius * 2), new THREE.MeshStandardMaterial({ color: '#2a2e3c', metalness: 0.4, roughness: 0.4, side: THREE.DoubleSide }));
+  // matte: with any gloss the hand light lit the mark as bright as the chrome, and the M vanished
+  const markMat = new THREE.MeshStandardMaterial({ color: '#1b1e28', roughness: 0.95, side: THREE.DoubleSide });
+  markMat.userData.envScale = 0.2;
+  const mark = new THREE.Mesh(batwing(radius * 2), markMat);
   if (facing < 0) mark.rotation.y = Math.PI; // read correctly from behind
   mark.position.z = facing * (thick / 2 + 0.03 * MM);
   grp.add(mark);
@@ -219,7 +182,7 @@ function emblem(radius, thick, facing) {
 }
 
 /** Front of the phone: decal face, chrome emblem and nav ring, placed on the front glass. */
-export function slvrFront(front, W, H, z, bezels) {
+export function slvrFront(front, W, H, z) {
   const wmm = W / MM, hmm = H / MM;
   const face = new THREE.Mesh(
     // the face sits inside the rounded side edges; UVs span the full body so photo mm map 1:1
@@ -230,8 +193,7 @@ export function slvrFront(front, W, H, z, bezels) {
   face.material.userData.envScale = 0.5;
   face.position.z = z + 0.01 * MM;
   front.add(face);
-  // mm on the photo → local position
-  const at = (xmm, ymm) => new THREE.Vector2((xmm - wmm / 2) * MM, (hmm / 2 - ymm) * MM);
+  const at = photoMm(W, H);
 
   const e = emblem(4.0 * MM, 0.4 * MM, 1);
   const ep = at(24.5, 4.3);
@@ -264,11 +226,10 @@ export function slvrFront(front, W, H, z, bezels) {
     tri.rotation.z = a;
     front.add(tri);
   }
-  void bezels;
 }
 
 /** Back of the phone (added to the back cover group, facing -z). */
-export function slvrBack(g, W, H, backMat) {
+export function slvrBack(g, W, H) {
   const wmm = W / MM, hmm = H / MM;
   const face = new THREE.Mesh(
     flatShape(archedShape(W - 2.2 * MM, H - 2.2 * MM, SLVR_OUTLINE), W, H),
@@ -277,8 +238,7 @@ export function slvrBack(g, W, H, backMat) {
   face.rotation.y = Math.PI; // reads correctly from behind
   face.position.z = -0.02 * MM;
   g.add(face);
-  // mm measured on the back photo (x from the left as seen from behind) → local coords
-  const at = (xmm, ymm) => new THREE.Vector2((wmm / 2 - xmm) * MM, (hmm / 2 - ymm) * MM);
+  const at = photoMm(W, H, true); // x from the left as seen from behind
 
   // camera window: a glossy black trapezoid with the lens and "MEGA PIXEL" under it
   const tz = new THREE.Shape();
@@ -292,9 +252,9 @@ export function slvrBack(g, W, H, backMat) {
   const l = lens(2.2 * MM, 0.3 * MM); l.position.set(lp.x, lp.y, -0.3 * MM); g.add(l);
   const lr = new THREE.Mesh(new THREE.TorusGeometry(2.55 * MM, 0.18 * MM, 12, 48), chrome());
   lr.position.set(lp.x, lp.y, -0.3 * MM); g.add(lr);
-  const label = document.createElement('canvas'); label.width = 256; label.height = 32;
-  const lg = label.getContext('2d'); lg.fillStyle = '#e6e8ee'; lg.font = '700 22px Arial'; lg.textAlign = 'center'; lg.fillText('MEGA PIXEL', 128, 24);
-  const lt = new THREE.CanvasTexture(label); lt.colorSpace = THREE.SRGBColorSpace;
+  const lt = canvasTexture(256, 32, (lg) => {
+    lg.fillStyle = '#e6e8ee'; lg.font = '700 22px Arial'; lg.textAlign = 'center'; lg.fillText('MEGA PIXEL', 128, 24);
+  }, { anisotropy: 1 });
   const lab = new THREE.Mesh(new THREE.PlaneGeometry(7 * MM, 0.9 * MM), new THREE.MeshBasicMaterial({ map: lt, transparent: true }));
   const labp = at(24.5, 10.9);
   lab.rotation.y = Math.PI; lab.position.set(labp.x, labp.y, -0.36 * MM); g.add(lab);
@@ -304,5 +264,4 @@ export function slvrBack(g, W, H, backMat) {
   const ep = at(24.5, 42);
   e.position.set(ep.x, ep.y, -0.12 * MM);
   g.add(e);
-  void backMat;
 }

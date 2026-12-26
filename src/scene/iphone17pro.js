@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { LOGO_PATHS } from '../logos.js';
+import { rng, canvasTexture, roundRectPath } from './kit.js';
 
 const S = 2048;
 const DEEP_BLUE = '#313949';
@@ -21,17 +22,11 @@ const EDGES = [[1702, 1846], [1878, 2023]]; // the two long sides, y as BACK
 const BOTTOM = { x0: 50, x1: 838, y0: 44, y1: 183 };
 const TOP = { x0: 867, x1: 1656, y0: 1869, y1: 2014 };
 
-function canvas(draw) {
-  const c = document.createElement('canvas');
-  c.width = c.height = S;
-  const g = c.getContext('2d');
-  draw(g);
-  return c;
-}
+// the model's UVs read the atlas without a flip
+const atlas = (draw, srgb = true) => canvasTexture(S, S, draw, { srgb, flipY: false });
 
 function rr(g, { x0, x1, y0, y1, r = 0 }) {
-  g.beginPath();
-  g.roundRect(x0, y0, x1 - x0, y1 - y0, r);
+  roundRectPath(g, x0, y0, x1 - x0, y1 - y0, r);
 }
 
 function dot(g, x, y, r) {
@@ -43,8 +38,7 @@ function aluminium(g, box, seed = 1) {
   const grad = g.createLinearGradient(0, box.y0, 0, box.y1);
   grad.addColorStop(0, '#333b4f'); grad.addColorStop(1, '#353d51'); // one aluminium tone end to end
   g.fillStyle = grad; g.fillRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
-  let s = seed;
-  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const rnd = rng(seed);
   g.fillStyle = 'rgba(255,255,255,0.025)';
   for (let i = 0; i < 2500; i++) g.fillRect(box.x0 + rnd() * (box.x1 - box.x0), box.y0 + rnd() * (box.y1 - box.y0), 2, 2);
 }
@@ -59,7 +53,6 @@ function drawBack(g) {
   gl.addColorStop(0, '#2b3243'); gl.addColorStop(0.5, '#31394b'); gl.addColorStop(1, '#2b3243');
   g.fillStyle = gl; g.fillRect(BACK.x0, PLATEAU_TOP, BACK.x1 - BACK.x0, BACK.y1 - PLATEAU_TOP);
   g.restore();
-  // plateau step: a thin shadow line and a highlight just above it
   // plateau: same aluminium, with a light chamfer round its top face and a soft shadow at its foot
   rr(g, PLATEAU); g.lineWidth = 6; g.strokeStyle = 'rgba(190,205,235,0.16)'; g.stroke();
 
@@ -126,30 +119,27 @@ function drawFront(g, screen) {
 
 /** Replacement materials for the model's photo-textured shell (`body`) and its display face. */
 export function iphone17proMaterials(screenCanvas) {
-  const colour = new THREE.CanvasTexture(canvas((g) => {
+  const colour = atlas((g) => {
     g.fillStyle = DEEP_BLUE; g.fillRect(0, 0, S, S);
     drawBack(g);
     drawEdges(g);
     drawFront(g, screenCanvas);
-  }));
+  });
   // roughness (green channel): glass smooth, aluminium satin
-  const rough = new THREE.CanvasTexture(canvas((g) => {
+  const rough = atlas((g) => {
     g.fillStyle = 'rgb(0,190,0)'; g.fillRect(0, 0, S, S);
     rr(g, { x0: BACK.x0 + 22, x1: BACK.x1 - 22, y0: PLATEAU_TOP + 40, y1: BACK.y1 - 22, r: 100 });
     g.fillStyle = 'rgb(0,165,0)'; g.fill();
     rr(g, FRONT); g.fillStyle = 'rgb(0,30,0)'; g.fill();
-  }));
+  }, false);
   // only the screen glows
-  const glow = new THREE.CanvasTexture(canvas((g) => {
+  const glow = atlas((g) => {
     g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
     g.save(); rr(g, SCREEN); g.clip();
     screenImage(g, screenCanvas);
     g.restore();
     rr(g, { ...ISLAND, r: (ISLAND.y1 - ISLAND.y0) / 2 }); g.fillStyle = '#000'; g.fill();
-  }));
-  glow.colorSpace = THREE.SRGBColorSpace;
-  for (const t of [colour, rough, glow]) { t.flipY = false; t.anisotropy = 8; }
-  colour.colorSpace = THREE.SRGBColorSpace;
+  });
 
   const body = new THREE.MeshPhysicalMaterial({
     map: colour, roughnessMap: rough, roughness: 1, metalness: 1, side: THREE.DoubleSide,

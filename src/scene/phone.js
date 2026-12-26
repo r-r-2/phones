@@ -2,9 +2,8 @@
 // 1 scene unit = 1 metre. Phone local axes: +x right, +y up, +z out of the screen.
 
 import * as THREE from 'three';
-import { SVGLoader } from 'three/examples/jsm/loaders/SVGLoader.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { LOGO_PATHS } from '../logos.js';
+import { MM, rng, canvasTexture, roundRectPath, roundedRectShape, outlineShape, flatShape, slab, lens, logoMesh, mats } from './kit.js';
 import { buildDetailedInterior } from './interior.js';
 import { SLVR_OUTLINE, SLVR_SIDE, SLVR_BEZELS, slvrFront, slvrBack } from './slvr.js';
 import { KARBONN_BEZELS, karbonnBody, karbonnFront, karbonnBack } from './karbonn.js';
@@ -20,165 +19,41 @@ const SKINS = {
   },
 };
 
-export const MM = 0.001;
-
-export function roundedRectShape(w, h, r) {
-  const s = new THREE.Shape();
-  const x = -w / 2, y = -h / 2;
-  r = Math.min(r, w / 2, h / 2);
-  s.moveTo(x + r, y);
-  s.lineTo(x + w - r, y);
-  s.quadraticCurveTo(x + w, y, x + w, y + r);
-  s.lineTo(x + w, y + h - r);
-  s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  s.lineTo(x + r, y + h);
-  s.quadraticCurveTo(x, y + h, x, y + h - r);
-  s.lineTo(x, y + r);
-  s.quadraticCurveTo(x, y, x + r, y);
-  return s;
-}
-
-/**
- * Candybar outline with arched top and bottom edges (e.g. the SLVR), traced from product photos.
- * `o` (metres): top/bot = how far the arcs rise above their ends, cvTop/cvBot = height of the
- * corner curves, ch = corner width. The width and height stay exactly w × h.
- */
-export function archedShape(w, h, o) {
-  const s = new THREE.Shape();
-  const x0 = -w / 2, x1 = w / 2, yT = h / 2, yB = -h / 2;
-  const { top, bot, cvTop, cvBot, ch } = o;
-  const half = x1 - ch;
-  const mT = (2 * top) / half, mB = (2 * bot) / half; // arc slope at its ends, so corners join smoothly
-  s.moveTo(x0 + ch, yB + bot);
-  s.quadraticCurveTo(0, yB - bot, x1 - ch, yB + bot);
-  s.quadraticCurveTo(x1, yB + bot + mB * ch, x1, yB + bot + cvBot);
-  s.lineTo(x1, yT - top - cvTop);
-  s.quadraticCurveTo(x1, yT - top - mT * ch, x1 - ch, yT - top);
-  s.quadraticCurveTo(0, yT + top, x0 + ch, yT - top);
-  s.quadraticCurveTo(x0, yT - top - mT * ch, x0, yT - top - cvTop);
-  s.lineTo(x0, yB + bot + cvBot);
-  s.quadraticCurveTo(x0, yB + bot + mB * ch, x0 + ch, yB + bot);
-  return s;
-}
-
-/** Body outline: a traced custom outline when the design has one, else a rounded rectangle. */
-export function outlineShape(w, h, r, outline = null) {
-  return outline ? archedShape(w, h, outline) : roundedRectShape(w, h, r);
-}
-
-/** Flat shape geometry with 0..1 UVs across its w × h bounds (for full-face decals). */
-export function flatShape(shape, w, h) {
-  const g = new THREE.ShapeGeometry(shape, 24);
-  const pos = g.attributes.position, uv = g.attributes.uv;
-  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / w + 0.5, pos.getY(i) / h + 0.5);
-  uv.needsUpdate = true;
-  return g;
-}
-
-/** A thin rounded slab centred on z=0, thickness t. */
-export function slab(w, h, r, t, bevel = 0, outline = null) {
-  const g = new THREE.ExtrudeGeometry(outlineShape(w - bevel * 2, h - bevel * 2, Math.max(r - bevel, 0.0001), outline), {
-    depth: Math.max(t - bevel * 2, 0.00001),
-    bevelEnabled: bevel > 0,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelSegments: 3,
-    curveSegments: 16,
-  });
-  g.translate(0, 0, -(t - bevel * 2) / 2);
-  g.computeVertexNormals();
-  return g;
-}
-
 /** Rounded rect shape geometry with 0..1 UVs across its bounds. */
 function flatRect(w, h, r) {
-  const g = new THREE.ShapeGeometry(roundedRectShape(w, h, r), 16);
-  const pos = g.attributes.position;
-  const uv = g.attributes.uv;
-  for (let i = 0; i < pos.count; i++) {
-    uv.setXY(i, pos.getX(i) / w + 0.5, pos.getY(i) / h + 0.5);
-  }
-  uv.needsUpdate = true;
-  return g;
+  return flatShape(roundedRectShape(w, h, r), w, h, 16);
 }
 
-export function lockScreenTexture(phone, aspect, notch) {
+function lockScreenTexture(phone, aspect, notch) {
   const W = 1024, H = Math.round(1024 * aspect);
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const ctx = c.getContext('2d');
-  const [a, b] = phone.look?.wallpaper ?? ['#334', '#112'];
-  const g = ctx.createLinearGradient(0, 0, W * 0.4, H);
-  g.addColorStop(0, a); g.addColorStop(1, b);
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  // soft light blobs
-  const blob = (x, y, r, col) => {
-    const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
-    rg.addColorStop(0, col); rg.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
-  };
-  blob(W * 0.8, H * 0.25, W * 0.7, 'rgba(255,255,255,0.18)');
-  blob(W * 0.1, H * 0.85, W * 0.8, 'rgba(0,0,0,0.35)');
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  ctx.textAlign = 'center';
-  ctx.font = '600 60px "Instrument Sans", system-ui, sans-serif';
-  const when = phone.owned?.range?.split('–')[0]?.trim() || phone.owned?.label || '';
-  ctx.fillText(when.toUpperCase(), W / 2, H * 0.17);
-  ctx.font = '700 128px "Instrument Sans", system-ui, sans-serif';
-  ctx.fillText(phone.name, W / 2, H * 0.17 + 144, W * 0.9);
-  if (notch) {
-    ctx.fillStyle = '#000';
-    const nw = W * 0.42, nh = H * 0.045;
-    ctx.beginPath();
-    ctx.roundRect((W - nw) / 2, -nh, nw, nh * 2, nh * 0.8);
-    ctx.fill();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  return tex;
+  return canvasTexture(W, H, (ctx) => {
+    const [a, b] = phone.look?.wallpaper ?? ['#334', '#112'];
+    const g = ctx.createLinearGradient(0, 0, W * 0.4, H);
+    g.addColorStop(0, a); g.addColorStop(1, b);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // soft light blobs
+    const blob = (x, y, r, col) => {
+      const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
+      rg.addColorStop(0, col); rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+    };
+    blob(W * 0.8, H * 0.25, W * 0.7, 'rgba(255,255,255,0.18)');
+    blob(W * 0.1, H * 0.85, W * 0.8, 'rgba(0,0,0,0.35)');
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.textAlign = 'center';
+    ctx.font = '600 60px "Instrument Sans", system-ui, sans-serif';
+    const when = phone.owned?.range?.split('–')[0]?.trim() || phone.owned?.label || '';
+    ctx.fillText(when.toUpperCase(), W / 2, H * 0.17);
+    ctx.font = '700 128px "Instrument Sans", system-ui, sans-serif';
+    ctx.fillText(phone.name, W / 2, H * 0.17 + 144, W * 0.9);
+    if (notch) {
+      ctx.fillStyle = '#000';
+      const nw = W * 0.42, nh = H * 0.045;
+      roundRectPath(ctx, (W - nw) / 2, -nh, nw, nh * 2, nh * 0.8);
+      ctx.fill();
+    }
+  });
 }
-
-export const mats = {
-  plate: new THREE.MeshStandardMaterial({ color: '#222326', roughness: 0.7, metalness: 0.25, envMapIntensity: 0.45 }),
-  board: new THREE.MeshStandardMaterial({ color: '#0F2A1F', roughness: 0.6, metalness: 0.15, envMapIntensity: 0.45 }),
-  chip: new THREE.MeshStandardMaterial({ color: '#2C3034', roughness: 0.42, metalness: 0.55, envMapIntensity: 0.6 }),
-  battery: new THREE.MeshStandardMaterial({ color: '#2E3136', roughness: 0.5, metalness: 0.3, envMapIntensity: 0.5 }),
-  module: new THREE.MeshStandardMaterial({ color: '#27292D', roughness: 0.55, metalness: 0.35, envMapIntensity: 0.5 }),
-  lens: new THREE.MeshPhysicalMaterial({ color: '#06070B', roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, specularIntensity: 0.3, clearcoat: 0.3, envMapIntensity: 1 }),
-  lensRing: new THREE.MeshStandardMaterial({ color: '#9A9DA2', roughness: 0.18, metalness: 1 }),
-  flash: new THREE.MeshStandardMaterial({ color: '#F4EDE2', roughness: 0.3, emissive: '#3a352c', emissiveIntensity: 0.2 }),
-};
-
-mats.lens.userData.envScale = 0.3;
-export function lens(radius, depth) {
-  const g = new THREE.Group();
-  const ring = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, depth, 32), mats.lensRing);
-  ring.rotation.x = Math.PI / 2;
-  const glass = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.72, radius * 0.72, depth + 0.0002, 32), mats.lens);
-  glass.rotation.x = Math.PI / 2;
-  g.add(ring, glass);
-  return g;
-}
-
-/** A flat logo mesh from an SVG path, `height` metres tall, facing -z (for a phone's back). */
-export function logoMesh(name, height, mat) {
-  const d = LOGO_PATHS[name];
-  if (!d) return null;
-  const data = new SVGLoader().parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${d}"/></svg>`);
-  const shapes = data.paths.flatMap((p) => SVGLoader.createShapes(p));
-  const geo = new THREE.ShapeGeometry(shapes, 12);
-  geo.computeBoundingBox();
-  const bb = geo.boundingBox;
-  const s = height / (bb.max.y - bb.min.y);
-  // centre it, flip SVG's y-down to y-up, scale to size
-  geo.translate(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, 0);
-  // flip y (SVG is y-down) and x (it is read from behind the phone)
-  geo.scale(-s, -s, 1);
-  mat.side = THREE.DoubleSide;
-  return new THREE.Mesh(geo, mat);
-}
-
 
 // Bezels (side, top, bottom) in mm and corner radius as a fraction of the width, per design
 const BEZELS = {
@@ -192,7 +67,7 @@ const BEZELS = {
   karbonn: KARBONN_BEZELS, // traced (see karbonn.js)
   motoe: MOTOE_BEZELS, // traced (see motoe.js)
 };
-const CORNER = { iphone17pro: 0.165, iphone13: 0.17, iphone11: 0.18, iphone6p: 0.13, iphone7p: 0.13, redmi: 0.12, slvr: 0.2, karbonn: 0.16, motoe: 0.17 };
+const CORNER = { iphone17pro: 0.185, iphone13: 0.17, iphone11: 0.18, iphone6p: 0.13, iphone7p: 0.13, redmi: 0.12, slvr: 0.2, karbonn: 0.16, motoe: 0.17 };
 // full-screen designs: notch in the lock screen and a screen that follows the body's corners
 const NOTCHED = new Set(['iphone13', 'iphone11']);
 // designs with a traced outline / rounded-pill sides instead of a rounded rectangle
@@ -201,44 +76,6 @@ const SIDES = { slvr: SLVR_SIDE };
 // designs whose whole body is modelled in their own module (frame, front glass, back cover)
 const BODIES = { karbonn: karbonnBody, motoe: motoeBody };
 
-function canvasTexture(wpx, hpx, draw) {
-  const c = document.createElement('canvas');
-  c.width = wpx; c.height = hpx;
-  draw(c.getContext('2d'), wpx, hpx);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
-
-/** A flat textured plane, `w`×`h` metres, facing +z (turn it round for the back). */
-function decalPlane(w, h, tex, { rough = 0.5, metal = 0, transparent = true } = {}) {
-  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, transparent, roughness: rough, metalness: metal, depthWrite: !transparent }));
-}
-
-function textPlane(text, w, h, { color = '#fff', weight = 700, family = 'system-ui, sans-serif', spacing = 0 } = {}) {
-  const tex = canvasTexture(Math.round(w / MM * 40), Math.round(h / MM * 40), (g, W, H) => {
-    g.fillStyle = color;
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.font = `${weight} ${H * 0.8}px ${family}`;
-    if (spacing) g.letterSpacing = `${spacing * H}px`;
-    g.fillText(text, W / 2, H / 2 + H * 0.04, W);
-  });
-  return decalPlane(w, h, tex, { rough: 0.5 });
-}
-
-/** Slot grille made of small holes, as a transparent decal. */
-function holesPlane(w, h, { rows = 3, cols = 12, color = '#060606', round = true } = {}) {
-  const tex = canvasTexture(Math.round(w / MM * 30), Math.round(h / MM * 30), (g, W, H) => {
-    g.fillStyle = color;
-    const dx = W / cols, dy = H / rows;
-    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-      if (round) { g.beginPath(); g.arc((x + 0.5) * dx, (y + 0.5) * dy, Math.min(dx, dy) * 0.3, 0, Math.PI * 2); g.fill(); }
-      else g.fillRect(x * dx + dx * 0.15, (y + 0.5) * dy - dy * 0.2, dx * 0.7, dy * 0.4);
-    }
-  });
-  return decalPlane(w, h, tex);
-}
 
 /** Old-school feature-phone standby screen. */
 function featureScreenTexture(phone, aspect) {
@@ -268,12 +105,11 @@ function featureScreenTexture(phone, aspect) {
   });
 }
 
-function addFrontDetails(front, look, W, H, { sw, sh, bezelTop, bezelBottom, z }) {
+function addFrontDetails(front, look, W, H, { bezelTop, bezelBottom, z }) {
   const layout = look.backLayout;
   const zt = z + 0.03 * MM;
-  const dark = new THREE.MeshStandardMaterial({ color: '#0A0A0B', roughness: 0.6 });
-  const chrome = new THREE.MeshStandardMaterial({ color: '#C9CCD0', metalness: 1, roughness: 0.25 });
   if (layout === 'iphone6p' || layout === 'iphone7p') {
+    const dark = new THREE.MeshStandardMaterial({ color: '#0A0A0B', roughness: 0.6 });
     // earpiece slot, front camera, and the round home button
     const ear = new THREE.Mesh(new RoundedBoxGeometry(W * 0.14, 1.3 * MM, 0.2 * MM, 2, 0.1 * MM), dark);
     ear.position.set(0, H / 2 - bezelTop * 0.5, z);
@@ -355,7 +191,8 @@ function buildBackDetails(phone, W, H, backMat) {
     const bandMat = new THREE.MeshStandardMaterial({ color: is7 ? '#232427' : '#45474B', roughness: 0.6 });
     for (const y of [H / 2 - 0.1 * H, -H / 2 + 0.1 * H]) {
       for (const dy of is7 ? [0] : [-0.9 * MM, 0.9 * MM]) {
-        const band = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.99, 0.5 * MM), bandMat);
+        // the 7's lines sit in the corner curve, so they are shorter
+        const band = new THREE.Mesh(new THREE.PlaneGeometry(W * (is7 ? 0.9 : 0.99), 0.5 * MM), bandMat);
         band.rotation.y = Math.PI; band.position.set(0, (is7 ? (y > 0 ? H / 2 - 0.03 * H : -H / 2 + 0.03 * H) : y) + dy, -0.04 * MM);
         g.add(band);
       }
@@ -378,33 +215,26 @@ function buildBackDetails(phone, W, H, backMat) {
     logo.position.set(0, -H / 2 + 0.2 * H, -0.08 * MM);
     g.add(cam, fl, fp, s1, s2, logo);
   } else if (layout === 'slvr') {
-    slvrBack(g, W, H, backMat);
+    slvrBack(g, W, H);
   } else if (layout === 'karbonn') {
     karbonnBack(g, W, H);
-  } else if (layout === 'motoe') {
-    // camera, dimple and mark are part of the domed cover (motoe.js)
   }
+  // motoe: camera, dimple and mark are part of the domed cover (motoe.js)
   return g;
 }
 
 let brushedTex = null;
 function brushedTexture() {
-  if (brushedTex) return brushedTex;
-  const S = 512;
-  const c = document.createElement('canvas');
-  c.width = c.height = S;
-  const g = c.getContext('2d');
-  g.fillStyle = '#6a6a6a';
-  g.fillRect(0, 0, S, S);
-  let seed = 11;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < 1400; i++) {
-    const v = 80 + rnd() * 70;
-    g.fillStyle = `rgba(${v},${v},${v},0.35)`;
-    g.fillRect(rnd() * S - 100, rnd() * S, 80 + rnd() * 400, 1);
-  }
-  brushedTex = new THREE.CanvasTexture(c);
-  brushedTex.wrapS = brushedTex.wrapT = THREE.RepeatWrapping;
+  brushedTex ??= canvasTexture(512, 512, (g, S) => {
+    g.fillStyle = '#6a6a6a';
+    g.fillRect(0, 0, S, S);
+    const rnd = rng(11);
+    for (let i = 0; i < 1400; i++) {
+      const v = 80 + rnd() * 70;
+      g.fillStyle = `rgba(${v},${v},${v},0.35)`;
+      g.fillRect(rnd() * S - 100, rnd() * S, 80 + rnd() * 400, 1);
+    }
+  }, { srgb: false, anisotropy: 1, repeat: true }); // a roughness map: linear data
   return brushedTex;
 }
 
@@ -433,9 +263,23 @@ function addButtons(root, layout, W, H, D, mat) {
 }
 
 /**
- * Build a phone. Returns { root, cover, battery, openSide, dims }.
- * `root` is centred on the phone's middle.
+ * Teardown interiors are built on first need (opening the phone), not at page load.
+ * `ensureInterior()` builds it once, adds it to the root and fills `interior` / `battery`;
+ * it returns the interior, or null for a phone without a teardown.
  */
+function lazyInterior(model, build) {
+  model.ensureInterior = () => {
+    if (!model.interior && build) {
+      const inside = build();
+      model.interior = inside.group;
+      model.battery = inside.battery;
+      model.root.add(inside.group);
+    }
+    return model.interior;
+  };
+  return model;
+}
+
 /** A phone whose exterior is a prepared .glb (look.model); the inside is still built in code. */
 function buildModelPhone(phone, W, H, D) {
   const look = phone.look;
@@ -444,23 +288,22 @@ function buildModelPhone(phone, W, H, D) {
   const frame = new THREE.Group(), front = new THREE.Group(), back = new THREE.Group();
   root.add(frame, front, back);
   const ready = attachModel(`${import.meta.env.BASE_URL}${look.model}`, { frame, front }, SKINS[look.backLayout]?.(phone));
-  let interior = null, battery = null, openSide = 1;
-  if (phone.teardown) {
-    openSide = phone.teardown.openFrom === 'back' ? -1 : 1;
-    const inside = buildDetailedInterior(phone, W, H, D, openSide, Math.min(W, H) * (CORNER[look.backLayout] ?? 0.12));
-    interior = inside.group;
-    battery = inside.battery;
-    root.add(interior);
-  }
-  return { root, cover: openSide === 1 ? front : back, front, back, interior, battery, openSide, setBatteryOut: null, dims: { W, H, D }, ready };
+  const openSide = phone.teardown?.openFrom === 'back' ? -1 : 1;
+  const build = phone.teardown && (() => buildDetailedInterior(phone, W, H, D, openSide, Math.min(W, H) * (CORNER[look.backLayout] ?? 0.12)));
+  return lazyInterior({ root, cover: openSide === 1 ? front : back, front, back, interior: null, battery: null, openSide, dims: { W, H, D }, ready }, build);
 }
 
-export function buildPhone(phone, { simple = false } = {}) {
+/**
+ * Build a phone. Returns { root, cover, front, back, interior, battery, openSide, dims, ensureInterior }
+ * (plus `ready` for .glb phones). `root` is centred on the phone's middle; `interior`/`battery` stay null
+ * until `ensureInterior()` is called.
+ */
+export function buildPhone(phone) {
   const { w, h, d } = phone.dimensionsMm;
   const W = w * MM, H = h * MM, D = d * MM;
   const look = phone.look ?? {};
-  if (look.model && !simple) return buildModelPhone(phone, W, H, D);
-  const r = Math.min(W, H) * (simple ? 0.14 : (CORNER[look.backLayout] ?? 0.12));
+  if (look.model) return buildModelPhone(phone, W, H, D);
+  const r = Math.min(W, H) * (CORNER[look.backLayout] ?? 0.12);
   const root = new THREE.Group();
   root.name = phone.id;
 
@@ -492,11 +335,14 @@ export function buildPhone(phone, { simple = false } = {}) {
   const side = SIDES[look.backLayout];
   const bev = side?.bev ?? Math.min(0.9 * MM, D * 0.15), bs = side?.bs ?? bev * 0.6;
   const outer = outlineShape(W - 2 * bs, H - 2 * bs, r - bs, outline);
-  const inner = outlineShape(W - 2.2 * MM + 2 * bs, H - 2.2 * MM + 2 * bs, Math.max(r - 1.1 * MM + bs, 0.5 * MM), outline);
+  // the bevel also grows into the hole, so the wall must be wider than both bevels: with the SLVR's wide bevel
+  // the hole came out larger than the frame, which filled it in and hid the insides behind a solid plate
+  const wall = Math.max(1.1 * MM, 2 * bs + 0.1 * MM);
+  const inner = outlineShape(W - 2 * (wall - bs), H - 2 * (wall - bs), Math.max(r - wall + bs, 0.5 * MM), outline);
   // front/back plates sit inside the rounded edge when the sides are pill-shaped
   const plateInset = side ? 2 * bs + 0.3 * MM : 0.4 * MM;
   outer.holes.push(new THREE.Path(inner.getPoints(24)));
-  const body = simple ? null : BODIES[look.backLayout]?.(W, H, D, { frameMat }) ?? null;
+  const body = BODIES[look.backLayout]?.(W, H, D, { frameMat }) ?? null;
   let frame;
   if (body) {
     frame = body.frame;
@@ -509,36 +355,31 @@ export function buildPhone(phone, { simple = false } = {}) {
     for (const [sgn, mat] of [[1, frameMat], [-1, backShellMat]]) {
       const geo = new THREE.ExtrudeGeometry(outer, { depth: half - hb * 2, bevelEnabled: true, bevelThickness: hb, bevelSize: bs, bevelSegments: 4, curveSegments: 24 });
       geo.translate(0, 0, sgn > 0 ? hb : -half + hb);
-      const m = new THREE.Mesh(geo, mat);
-      m.castShadow = true;
-      frame.add(m);
+      frame.add(new THREE.Mesh(geo, mat));
     }
   } else {
     const frameGeo = new THREE.ExtrudeGeometry(outer, { depth: D - bev * 2, bevelEnabled: true, bevelThickness: bev, bevelSize: bs, bevelSegments: 4, curveSegments: 24 });
     frameGeo.translate(0, 0, -(D - bev * 2) / 2);
     frame = new THREE.Mesh(frameGeo, frameMat);
-    frame.castShadow = true;
   }
   root.add(frame);
 
   const glassT = body?.frontT ?? 0.8 * MM;
   // Front: glass + lit screen
   const front = new THREE.Group();
-  const frontGlass = body?.frontPlate ?? new THREE.Mesh(slab(W - plateInset, H - plateInset, r - 0.2 * MM, glassT, 0.25 * MM, outline), frontMat);
-  frontGlass.castShadow = true;
-  front.add(frontGlass);
+  front.add(body?.frontPlate ?? new THREE.Mesh(slab(W - plateInset, H - plateInset, r - 0.2 * MM, glassT, 0.25 * MM, outline), frontMat));
   const bz = BEZELS[look.backLayout] ?? BEZELS.default;
   const bezelSide = bz[0] * MM, bezelTop = bz[1] * MM, bezelBottom = bz[2] * MM;
   const sw = W - bezelSide * 2, sh = H - bezelTop - bezelBottom;
-  const screenTex = simple ? null : look.backLayout === 'slvr' ? featureScreenTexture(phone, sh / sw) : lockScreenTexture(phone, sh / sw, NOTCHED.has(look.backLayout));
-  const screenMat = new THREE.MeshBasicMaterial({ map: screenTex, color: simple ? '#0c0d10' : '#e4e4e4', toneMapped: false });
-  const screenGeo = flatRect(sw, sh, NOTCHED.has(look.backLayout) ? r - bz[0] * MM : 0.6 * MM);
+  const screenTex = look.backLayout === 'slvr' ? featureScreenTexture(phone, sh / sw) : lockScreenTexture(phone, sh / sw, NOTCHED.has(look.backLayout));
+  const screenMat = new THREE.MeshBasicMaterial({ map: screenTex, color: '#e4e4e4', toneMapped: false });
+  const screenGeo = flatRect(sw, sh, NOTCHED.has(look.backLayout) ? r - bezelSide : 0.6 * MM);
   const screen = new THREE.Mesh(screenGeo, screenMat);
   screen.position.set(0, (bezelBottom - bezelTop) / 2, glassT / 2 + 0.02 * MM);
   front.add(screen);
   // cover glass over the lit screen: adds only reflections (black diffuse, additive)
   // only over the lit screen: across the bezels it read as a grey rim
-  const sheen = new THREE.Mesh(flatRect(sw, sh, NOTCHED.has(look.backLayout) ? r - bz[0] * MM : 0.6 * MM), new THREE.MeshPhysicalMaterial({
+  const sheen = new THREE.Mesh(screenGeo, new THREE.MeshPhysicalMaterial({
     color: '#000000', roughness: 0.04, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 0.35,
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
   }));
@@ -546,7 +387,7 @@ export function buildPhone(phone, { simple = false } = {}) {
   sheen.position.set(0, (bezelBottom - bezelTop) / 2, glassT / 2 + 0.06 * MM);
   sheen.renderOrder = 2;
   front.add(sheen);
-  if (!simple) addFrontDetails(front, look, W, H, { sw, sh, bezelTop, bezelBottom, z: glassT / 2 });
+  addFrontDetails(front, look, W, H, { bezelTop, bezelBottom, z: glassT / 2 });
   front.position.z = D / 2 - glassT / 2;
   root.add(front);
 
@@ -554,43 +395,22 @@ export function buildPhone(phone, { simple = false } = {}) {
   const back = new THREE.Group();
   // a modelled body brings its own cover, placed in body coordinates
   back.add(body?.cover ?? new THREE.Mesh(slab(W - plateInset, H - plateInset, r - 0.2 * MM, glassT, 0.25 * MM, outline), backMat));
-  if (!simple) {
-    const det = buildBackDetails(phone, W, H, backMat);
-    det.position.z = body ? -D / 2 : -glassT / 2;
-    back.add(det);
-  } else {
-    // a simple camera dot so work phones read as phones from behind
-    const l = lens(W * 0.07, 0.8 * MM); l.position.set(W * 0.3, H * 0.4, -glassT / 2 - 0.3 * MM); back.add(l);
-  }
+  const det = buildBackDetails(phone, W, H, backMat);
+  det.position.z = body ? -D / 2 : -glassT / 2;
+  back.add(det);
   back.position.z = body ? 0 : -D / 2 + glassT / 2;
   root.add(back);
 
-  let interior = null;
-  let battery = null;
-  let openSide = 1;
-  let setBatteryOut = null;
-  if (phone.teardown && !simple) {
-    openSide = phone.teardown.openFrom === 'back' ? -1 : 1;
-    // detailed interior laid out after iFixit teardowns (one branch per backLayout)
-    const inside = buildDetailedInterior(phone, W, H, D, openSide, outline || body ? 12 * MM : r);
-    interior = inside.group;
-    battery = inside.battery;
-    if (body?.interiorZ) interior.position.z = body.interiorZ;
-    root.add(interior);
-  }
-
-  if (!simple) addButtons(root, look.backLayout, W, H, D, frameMat);
+  addButtons(root, look.backLayout, W, H, D, frameMat);
   root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
 
-  return {
-    root,
-    cover: openSide === 1 ? front : back,
-    front,
-    back,
-    interior,
-    battery,
-    openSide,
-    setBatteryOut,
-    dims: { W, H, D },
-  };
+  const openSide = phone.teardown?.openFrom === 'back' ? -1 : 1;
+  // detailed interior laid out after iFixit teardowns (one branch per backLayout)
+  const build = phone.teardown && (() => {
+    const inside = buildDetailedInterior(phone, W, H, D, openSide, outline ? 14 * MM : body ? 12 * MM : r, outline);
+    if (body?.interiorZ) inside.group.position.z = body.interiorZ;
+    inside.group.traverse((o) => { if (o.isMesh) o.castShadow = true; }); // as the rest of the phone
+    return inside;
+  });
+  return lazyInterior({ root, cover: openSide === 1 ? front : back, front, back, interior: null, battery: null, openSide, dims: { W, H, D } }, build);
 }

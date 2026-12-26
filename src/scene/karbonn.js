@@ -4,13 +4,10 @@
 // Body 60 × 115 × 12 mm: the photos give 60 mm for the width (the 50 mm some spec sites list can't hold a 3.5" screen).
 
 import * as THREE from 'three';
-import { lens, flatShape, archedShape } from './phone.js';
-
-// local copy: phone.js imports this module, so its MM isn't initialised yet when this file runs
-const MM = 0.001;
+import { MM, canvasTexture, roundRectPath, flatShape, archedShape, pillArcs, bodyUVs, photoMm, lens, chrome as chromeMat } from './kit.js';
 
 // Outline: soft top and bottom arcs running into wide rounded corners.
-export const KARBONN_OUTLINE = { top: 0.75 * MM, bot: 0.8 * MM, cvTop: 7.3 * MM, cvBot: 8.2 * MM, ch: 10 * MM };
+const KARBONN_OUTLINE = { top: 0.75 * MM, bot: 0.8 * MM, cvTop: 7.3 * MM, cvBot: 8.2 * MM, ch: 10 * MM };
 // Lit screen (3.5" LCD) placement: side, top, bottom bezels in mm.
 export const KARBONN_BEZELS = [5.35, 13.5, 24.1];
 
@@ -25,17 +22,7 @@ const SHELL_ENDS = 0.45; // the curve runs further in at the top and bottom ends
 
 const PX = 24; // canvas pixels per millimetre
 
-function canvasTex(wmm, hmm, draw) {
-  const c = document.createElement('canvas');
-  c.width = Math.round(wmm * PX); c.height = Math.round(hmm * PX);
-  const g = c.getContext('2d');
-  g.scale(PX, PX); // draw in millimetres
-  draw(g);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
+const canvasTex = (wmm, hmm, draw) => canvasTexture(wmm, hmm, draw, { px: PX }); // drawn in mm
 
 /** Canvas version of archedShape (y down), for the black glass panel. */
 function archedPath(g, x, y, w, h, { top, bot, cvTop, cvBot, ch }) {
@@ -55,8 +42,7 @@ function archedPath(g, x, y, w, h, { top, bot, cvTop, cvBot, ch }) {
 }
 
 function capsule(g, x, y, w, h) {
-  g.beginPath();
-  g.roundRect(x, y, w, h, h / 2);
+  roundRectPath(g, x, y, w, h, h / 2);
 }
 
 function frontTexture(W, H) {
@@ -206,13 +192,6 @@ function extrude(shape, depth, bevel) {
   return geo;
 }
 
-/** Map a geometry's UVs to the body's W × H so textures drawn in body mm line up 1:1. */
-function bodyUVs(geo, W, H) {
-  const pos = geo.attributes.position, uv = geo.attributes.uv;
-  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / W + 0.5, pos.getY(i) / H + 0.5);
-  uv.needsUpdate = true;
-}
-
 function whitePlastic() {
   // a little emission keeps the white reading as white rather than warm grey in the wooden room
   const m = new THREE.MeshPhysicalMaterial({ color: '#fafaf8', emissive: '#242424', roughness: 0.34, clearcoat: 0.35, clearcoatRoughness: 0.18, side: THREE.DoubleSide });
@@ -220,11 +199,7 @@ function whitePlastic() {
   return m;
 }
 
-function chrome() {
-  const m = new THREE.MeshStandardMaterial({ color: '#eceef2', metalness: 1, roughness: 0.12, emissive: '#7c8088', emissiveIntensity: 0.3 });
-  m.userData.envScale = 1.4;
-  return m;
-}
+const chrome = () => chromeMat('#eceef2', 0.12, '#7c8088', 0.3, 1.4);
 
 /**
  * The Karbonn's body, built to the side photo's cross-section.
@@ -315,15 +290,12 @@ export function karbonnBody(W, H, D, { frameMat }) {
 
 /** Parts that stand on the front glass: chin button and earpiece. `z` is the glass surface. */
 export function karbonnFront(front, W, H, z) {
-  const wmm = W / MM, hmm = H / MM;
-  const at = (xmm, ymm) => new THREE.Vector2((xmm - wmm / 2) * MM, (hmm / 2 - ymm) * MM);
+  const at = photoMm(W, H);
 
   // chin button: glossy white capsule, right half dark and knurled
   const bw = 14.0, bh = 3.7, bb = 0.2;
-  const pill = new THREE.Shape();
   const r = (bh - 2 * bb) / 2, hw = (bw - 2 * bb) / 2 - r;
-  pill.absarc(hw * MM, 0, r * MM, -Math.PI / 2, Math.PI / 2, false);
-  pill.absarc(-hw * MM, 0, r * MM, Math.PI / 2, Math.PI * 1.5, false);
+  const pill = pillArcs(new THREE.Shape(), hw * MM, r * MM);
   const geo = extrude(pill, 0.55 * MM, bb * MM);
   const btnMat = new THREE.MeshPhysicalMaterial({ color: '#f4f4f3', roughness: 0.18, clearcoat: 0.8, clearcoatRoughness: 0.05 });
   btnMat.userData.envScale = 0.7;
@@ -339,15 +311,9 @@ export function karbonnFront(front, W, H, z) {
   front.add(pad);
 
   // earpiece: a thin chrome rim round the printed grille
-  const ear = new THREE.Shape();
-  const er = 0.78, ehw = 21.3 / 2 - er;
-  ear.absarc(ehw * MM, 0, er * MM, -Math.PI / 2, Math.PI / 2, false);
-  ear.absarc(-ehw * MM, 0, er * MM, Math.PI / 2, Math.PI * 1.5, false);
-  const hole = new THREE.Path();
-  const ir = 0.56, ihw = 20.7 / 2 - ir;
-  hole.absarc(ihw * MM, 0, ir * MM, -Math.PI / 2, Math.PI / 2, false);
-  hole.absarc(-ihw * MM, 0, ir * MM, Math.PI / 2, Math.PI * 1.5, false);
-  ear.holes.push(hole);
+  const er = 0.78, ir = 0.56;
+  const ear = pillArcs(new THREE.Shape(), (21.3 / 2 - er) * MM, er * MM);
+  ear.holes.push(pillArcs(new THREE.Path(), (20.7 / 2 - ir) * MM, ir * MM));
   const rim = new THREE.Mesh(new THREE.ExtrudeGeometry(ear, { depth: 0.08 * MM, bevelEnabled: false, curveSegments: 16 }), chrome());
   const ep = at(29.95, 2.525);
   rim.position.set(ep.x, ep.y, z);
@@ -362,9 +328,7 @@ export function karbonnFront(front, W, H, z) {
 
 /** Camera with its raised red bezel, twin flash (added to the back cover's detail group, facing -z). */
 export function karbonnBack(g, W, H) {
-  const wmm = W / MM, hmm = H / MM;
-  // mm measured on the back photo (x from the left as seen from behind) → local coords
-  const at = (xmm, ymm) => new THREE.Vector2((wmm / 2 - xmm) * MM, (hmm / 2 - ymm) * MM);
+  const at = photoMm(W, H, true); // x from the left as seen from behind
   const cp = at(30.0, 13.1);
 
   // red anodised bezel: rises 0.8 mm off the back with a rounded top

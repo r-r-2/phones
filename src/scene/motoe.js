@@ -5,11 +5,7 @@
 // every edge (almost to nothing along the long sides, ~3.5 mm thick at the top and bottom ends).
 
 import * as THREE from 'three';
-import { SVGLoader } from 'three/examples/jsm/loaders/SVGLoader.js';
-import { LOGO_PATHS } from '../logos.js';
-import { roundedRectShape, lens } from './phone.js';
-
-const MM = 0.001; // local: phone.js imports this module, so its MM isn't ready yet
+import { MM, roundedRectShape, pillArcs, photoMm, lens, chrome as chromeMat, batwing } from './kit.js';
 
 export const MOTOE_BEZELS = [5.4, 11.5, 17.8]; // 4.3" screen: 54 × 95.5 mm
 const CORNER_R = 8.5;
@@ -19,11 +15,7 @@ const DOME_SIDE = 0.2; // same along the long sides
 const CAM = { x: 32.4, y: 21, ring: 5.0, bore: 4.1, lens: 2.1 }; // chrome ring OD 10 mm
 const DIMPLE = { x: 32.4, y: 43, r: 5.25, depth: 0.9, mark: 10.6 }; // the M itself is ~6.5 mm wide inside the icon's circle
 
-function chrome() {
-  const m = new THREE.MeshStandardMaterial({ color: '#dfe2e7', metalness: 1, roughness: 0.14, emissive: '#5c6068', emissiveIntensity: 0.3 });
-  m.userData.envScale = 1.4;
-  return m;
-}
+const chrome = () => chromeMat('#dfe2e7', 0.14, '#5c6068', 0.3, 1.4);
 
 function softBlack() {
   // the soft-touch cover: matte, a hint of sheen so the dome reads as a curve
@@ -115,25 +107,14 @@ function wall(W, H, z0, z1, inset = 0) {
   return geo;
 }
 
-function batwing(size) {
-  const data = new SVGLoader().parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${LOGO_PATHS.motorola}"/></svg>`);
-  const shapes = data.paths.flatMap((p) => SVGLoader.createShapes(p));
-  const holes = shapes.flatMap((sh) => sh.holes.map((h) => new THREE.Shape(h.getPoints(24))));
-  const geo = new THREE.ShapeGeometry(holes.length ? holes : shapes, 16);
-  geo.translate(-12, -12, 0);
-  geo.scale(size / 24, -size / 24, 1);
-  return geo;
-}
-
 /** Body: black band + inner housing (frame), flat black glass (frontPlate) and the domed cover. */
-export function motoeBody(W, H, D, { frameMat }) {
+export function motoeBody(W, H, D) {
   const zFront = D / 2, zBand = zFront - FRONT_T * MM, zJoin = zBand - BAND_T * MM;
   const frame = new THREE.Group();
 
   // black band round the glass, flat walls with a softened front edge
   const bandMat = new THREE.MeshPhysicalMaterial({ color: '#141416', roughness: 0.35, clearcoat: 0.4, clearcoatRoughness: 0.15, side: THREE.DoubleSide });
   bandMat.userData.envScale = 0.5;
-  void frameMat;
   frame.add(new THREE.Mesh(wall(W, H, zBand, zJoin), bandMat));
   frame.add(new THREE.Mesh(wall(W, H, zBand + 0.25 * MM, zBand, 0.25 * MM), bandMat));
   // dark housing behind the band, seen when the cover is off
@@ -154,7 +135,7 @@ export function motoeBody(W, H, D, { frameMat }) {
   cover.userData.zAt = zAt;
 
   // camera: chrome ring standing a touch proud, black bore, lens inside
-  const at = (xmm, ymm) => new THREE.Vector2((xmm - W / MM / 2) * MM, (H / MM / 2 - ymm) * MM);
+  const at = photoMm(W, H);
   const cp = at(CAM.x, CAM.y), cz = zAt(cp.x, cp.y);
   const ring = new THREE.Mesh(new THREE.CylinderGeometry(CAM.ring * MM, CAM.ring * MM, 0.5 * MM, 64), chrome());
   ring.rotation.x = Math.PI / 2; ring.position.set(cp.x, cp.y, cz - 0.1 * MM);
@@ -167,8 +148,10 @@ export function motoeBody(W, H, D, { frameMat }) {
   const dp = at(DIMPLE.x, DIMPLE.y);
   const mark = new THREE.Mesh(batwing(DIMPLE.mark * MM), new THREE.MeshStandardMaterial({ color: '#c9ccd2', metalness: 0.7, roughness: 0.3, side: THREE.DoubleSide }));
   mark.rotation.y = Math.PI;
-  // flat in the bowl: at the depth the bowl has 2.5 mm out, so the centre floats a hair and the tips just meet the slope
-  mark.position.set(dp.x, dp.y, zAt(dp.x + 2.5 * MM, dp.y) - 0.03 * MM);
+  mark.position.set(dp.x, dp.y, 0);
+  // drape it over the bowl (x is mirrored by the turn above); laid flat, a third of it sank under the cover
+  const mp = mark.geometry.attributes.position;
+  for (let i = 0; i < mp.count; i++) mp.setZ(i, 0.05 * MM - zAt(dp.x - mp.getX(i), dp.y + mp.getY(i)));
   cover.add(mark);
 
   // silver keys on the right side, on the band: power 9 mm, volume 17 mm (side photo)
@@ -187,24 +170,16 @@ export function motoeBody(W, H, D, { frameMat }) {
 
 /** Front parts on the glass: the two chrome-rimmed grilles above and below the screen. `z` is the glass face. */
 export function motoeFront(front, W, H, z) {
-  const at = (xmm, ymm) => new THREE.Vector2((xmm - W / MM / 2) * MM, (H / MM / 2 - ymm) * MM);
+  const at = photoMm(W, H);
   const slot = (cx, cy, wmm, hmm) => {
-    const shape = new THREE.Shape(), hole = new THREE.Path();
-    const r = hmm / 2, hw = wmm / 2 - r;
-    shape.absarc(hw * MM, 0, r * MM, -Math.PI / 2, Math.PI / 2, false);
-    shape.absarc(-hw * MM, 0, r * MM, Math.PI / 2, Math.PI * 1.5, false);
-    const ri = r - 0.35, hwi = hw;
-    hole.absarc(hwi * MM, 0, ri * MM, -Math.PI / 2, Math.PI / 2, false);
-    hole.absarc(-hwi * MM, 0, ri * MM, Math.PI / 2, Math.PI * 1.5, false);
-    shape.holes.push(hole);
+    const r = hmm / 2, hw = wmm / 2 - r, ri = r - 0.35;
+    const shape = pillArcs(new THREE.Shape(), hw * MM, r * MM);
+    shape.holes.push(pillArcs(new THREE.Path(), hw * MM, ri * MM));
     const p = at(cx, cy);
     const rim = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.18 * MM, bevelEnabled: false, curveSegments: 16 }), chrome());
     rim.position.set(p.x, p.y, z);
     // dark mesh inside the rim: a flat capsule, slightly sunk
-    const inner = new THREE.Shape();
-    inner.absarc(hwi * MM, 0, ri * MM, -Math.PI / 2, Math.PI / 2, false);
-    inner.absarc(-hwi * MM, 0, ri * MM, Math.PI / 2, Math.PI * 1.5, false);
-    const mesh = new THREE.Mesh(new THREE.ShapeGeometry(inner, 16), new THREE.MeshStandardMaterial({ color: '#2a2c30', roughness: 0.9 }));
+    const mesh = new THREE.Mesh(new THREE.ShapeGeometry(pillArcs(new THREE.Shape(), hw * MM, ri * MM), 16), new THREE.MeshStandardMaterial({ color: '#2a2c30', roughness: 0.9 }));
     mesh.position.set(p.x, p.y, z + 0.02 * MM);
     front.add(rim, mesh);
   };

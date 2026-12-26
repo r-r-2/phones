@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MM } from './kit.js';
 
 const loader = new GLTFLoader();
 const cache = new Map();
@@ -44,7 +45,7 @@ export async function attachModel(url, { frame, front }, skin = null) {
     if (skin?.display) m.material = skin.display;
     m.material.side = THREE.FrontSide;
     const under = new THREE.Mesh(m.geometry, new THREE.MeshStandardMaterial({ color: '#0d0e10', roughness: 0.6, side: THREE.BackSide }));
-    under.position.z = -0.05 * 0.001;
+    under.position.z = -0.05 * MM;
     m.add(under);
   }
   frame.add(body);

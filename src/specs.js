@@ -3,18 +3,17 @@
 // (16 GB vs 256 GB really does look sixteen times longer).
 
 const ROWS = [
-  { key: 'processor', label: 'Processor', value: (p) => p.specs.processor?.coresGhz ?? null, text: (p) => p.specs.processor?.label ?? null, note: 'cores × clock speed' },
-  { key: 'camera', label: 'Main camera', value: (p) => p.specs.cameraMp ?? null, text: (p) => p.specs.cameraLabel ?? null },
-  { key: 'ram', label: 'RAM', value: (p) => p.specs.ramMb ?? null, text: (p) => (p.specs.ramMb ? fmtMb(p.specs.ramMb) : null) },
-  { key: 'battery', label: 'Battery', value: (p) => p.specs.batteryMah ?? null, text: (p) => (p.specs.batteryMah ? `${p.specs.batteryMah.toLocaleString('en')} mAh` : null) },
+  { key: 'processor', label: 'Processor', value: (p) => p.specs.processor?.coresGhz, text: (p) => p.specs.processor?.label, note: 'cores × clock speed' },
+  { key: 'camera', label: 'Main camera', value: (p) => p.specs.cameraMp, text: (p) => p.specs.cameraLabel },
+  { key: 'ram', label: 'RAM', value: (p) => p.specs.ramMb, text: (p) => (p.specs.ramMb ? fmtMb(p.specs.ramMb) : null) },
+  { key: 'battery', label: 'Battery', value: (p) => p.specs.batteryMah, text: (p) => (p.specs.batteryMah ? `${p.specs.batteryMah.toLocaleString('en')} mAh` : null) },
   {
-    key: 'storage', label: 'Storage', value: (p) => p.specs.storageMb ?? null,
+    key: 'storage', label: 'Storage', value: (p) => p.specs.storageMb,
     text: (p) => (p.specs.storageMb ? fmtMb(p.specs.storageMb) + (p.specs.cardMb ? ` <small>+ ${fmtMb(p.specs.cardMb)} card</small>` : '') : null),
   },
 ];
 
-export function fmtMb(mb) {
-  if (mb == null) return '—';
+function fmtMb(mb) {
   if (mb >= 1024) return `${+(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`;
   return `${mb} MB`;
 }
@@ -44,11 +43,8 @@ export function specRowsHtml(phone, all) {
     let jump = '';
     if (v != null && pv != null) {
       const r = v / pv;
-      jump = r >= 1.05
-        ? `<span class="jump up" title="vs ${prev.name}">▲ ${fmtX(r)}</span>`
-        : r <= 0.95
-          ? `<span class="jump down" title="vs ${prev.name}">▼ ${fmtX(r)}</span>`
-          : `<span class="jump same" title="vs ${prev.name}">same</span>`;
+      const [cls, text] = r >= 1.05 ? ['up', `▲ ${fmtX(r)}`] : r <= 0.95 ? ['down', `▼ ${fmtX(r)}`] : ['same', 'same'];
+      jump = `<span class="jump ${cls}" title="vs ${prev.name}">${text}</span>`;
     }
     return `
       <div class="spec-row" data-spec="${row.key}">
@@ -58,5 +54,3 @@ export function specRowsHtml(phone, all) {
       </div>`;
   }).join('');
 }
-
-export const SPEC_KEYS = ROWS.map((r) => r.key);

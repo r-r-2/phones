@@ -5,57 +5,52 @@
 // +x to the viewer's right, +z towards the viewer. u runs 0→1 left→right, v 0→1 bottom→top,
 // both across the usable interior. The whole group is turned round when the phone opens
 // from the back.
+//
+// The file goes: materials, canvas textures, `makeTools` (the parts every phone is made of),
+// then one layout function per `look.backLayout`.
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { MM, slab, lens, logoMesh, mats } from './phone.js';
-
-// ---------- small helpers ----------
-
-function rng(seed) {
-  let s = seed >>> 0 || 1;
-  return () => ((s = (s * 16807) % 2147483647) / 2147483647);
-}
-
-function canvasTex(w, h, draw) {
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
+import { MM, rng, canvasTexture, slab, lens, logoMesh, mats } from './kit.js';
 
 const PX = 14; // canvas pixels per millimetre for decals
+const Z0 = 0.3 * MM; // top of the mid-plate
+const BOARD = 0.8; // thickness of a logic board, mm
 
-const M = {
-  shield: new THREE.MeshStandardMaterial({ color: '#8E9297', metalness: 1, roughness: 0.66 }),
-  shieldDark: new THREE.MeshStandardMaterial({ color: '#6F7378', metalness: 1, roughness: 0.45 }),
-  chassis: new THREE.MeshStandardMaterial({ color: '#A9ADB2', metalness: 1, roughness: 0.5 }),
-  screw: new THREE.MeshStandardMaterial({ color: '#5E6268', metalness: 1, roughness: 0.3 }),
-  screwLight: new THREE.MeshStandardMaterial({ color: '#C4C7CC', metalness: 1, roughness: 0.25 }),
-  plastic: new THREE.MeshStandardMaterial({ color: '#151618', roughness: 0.55, metalness: 0.05 }),
-  pouch: new THREE.MeshStandardMaterial({ color: '#101113', roughness: 0.62, metalness: 0.05 }),
-  pcbEdge: new THREE.MeshStandardMaterial({ color: '#0E1411', roughness: 0.7 }),
-  chip: new THREE.MeshStandardMaterial({ color: '#232427', roughness: 0.35, metalness: 0.3 }),
-  gold: new THREE.MeshStandardMaterial({ color: '#D2A64E', metalness: 1, roughness: 0.25 }),
-  flexOrange: new THREE.MeshStandardMaterial({ color: '#C9731C', roughness: 0.35, metalness: 0.1 }),
-  flexBlack: new THREE.MeshStandardMaterial({ color: '#141416', roughness: 0.4, metalness: 0.05 }),
-  coax: new THREE.MeshStandardMaterial({ color: '#0B0B0C', roughness: 0.5 }),
-  adhesive: new THREE.MeshStandardMaterial({ color: '#BDBBB4', roughness: 0.85 }),
-  connector: new THREE.MeshStandardMaterial({ color: '#202124', roughness: 0.5, metalness: 0.2 }),
-  foam: new THREE.MeshStandardMaterial({ color: '#0C0C0D', roughness: 0.95 }),
+const plain = (color, roughness, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+/** Interior metals catch much less light than the outside of the phone. */
+const metal = (color, roughness) => {
+  const m = plain(color, roughness, 1);
+  m.userData.envScale = 0.5;
+  return m;
 };
 
-// interior metals catch much less light than the outside of the phone
-for (const k of ['shield', 'shieldDark', 'chassis', 'screw', 'screwLight', 'gold']) M[k].userData.envScale = 0.5;
+const M = {
+  shield: metal('#8E9297', 0.66),
+  shieldDark: metal('#6F7378', 0.45),
+  chassis: metal('#A9ADB2', 0.5),
+  screw: metal('#5E6268', 0.3),
+  screwLight: metal('#C4C7CC', 0.25),
+  plastic: plain('#151618', 0.55, 0.05),
+  pouch: plain('#101113', 0.62, 0.05),
+  pcbEdge: plain('#0E1411', 0.7),
+  chip: plain('#232427', 0.35, 0.3),
+  gold: metal('#D2A64E', 0.25),
+  flexOrange: plain('#C9731C', 0.35, 0.1),
+  flexBlack: plain('#141416', 0.4, 0.05),
+  coax: plain('#0B0B0C', 0.5),
+  adhesive: plain('#BDBBB4', 0.85),
+  connector: plain('#202124', 0.5, 0.2),
+};
 
 // ---------- procedural textures ----------
 
+/** A canvas texture for a part `wmm` × `hmm` in size; `scale` raises the resolution for small print. */
+const mmCanvas = (wmm, hmm, draw, scale = 1) => canvasTexture(Math.round(wmm * PX * scale), Math.round(hmm * PX * scale), draw);
+
 function pcbTexture(wmm, hmm, seed) {
   const r = rng(seed);
-  return canvasTex(Math.round(wmm * PX), Math.round(hmm * PX), (g, W, H) => {
+  return mmCanvas(wmm, hmm, (g, W, H) => {
     g.fillStyle = '#0F1512'; g.fillRect(0, 0, W, H);
     // copper traces under solder mask
     g.strokeStyle = 'rgba(46,72,58,0.55)'; g.lineWidth = 1.2;
@@ -96,9 +91,9 @@ function pcbTexture(wmm, hmm, seed) {
 }
 
 /** Transparent decal for a shield can: vent holes, dimples, an optional printed marking. */
-function shieldDecal(wmm, hmm, { holes = 0, seed = 1, mark = null } = {}) {
+function shieldDecal(wmm, hmm, { holes = 0, seed = 1, mark = null }) {
   const r = rng(seed);
-  return canvasTex(Math.round(wmm * PX), Math.round(hmm * PX), (g, W, H) => {
+  return mmCanvas(wmm, hmm, (g, W, H) => {
     // soft stamping marks
     g.strokeStyle = 'rgba(0,0,0,0.10)'; g.lineWidth = 2;
     g.strokeRect(6, 6, W - 12, H - 12);
@@ -117,66 +112,114 @@ function shieldDecal(wmm, hmm, { holes = 0, seed = 1, mark = null } = {}) {
   });
 }
 
-function barcodeTexture(wmm, hmm, seed, lines) {
+const barcodeTexture = (seed, lines) => (wmm, hmm) => mmCanvas(wmm, hmm, (g, W, H) => {
   const r = rng(seed);
-  return canvasTex(Math.round(wmm * PX * 1.5), Math.round(hmm * PX * 1.5), (g, W, H) => {
-    g.fillStyle = '#F2F2EE'; g.fillRect(0, 0, W, H);
-    const rows = lines.length;
-    for (let k = 0; k < rows; k++) {
-      const y0 = H * (0.08 + k * (0.84 / rows)), bh = H * (0.84 / rows) * 0.55;
-      let x = W * 0.06;
-      g.fillStyle = '#111';
-      while (x < W * 0.94) { const bw = 1 + Math.floor(r() * 4); if (r() < 0.55) g.fillRect(x, y0, bw, bh); x += bw + 1; }
-      g.font = `${Math.round(bh * 0.42)}px ui-monospace, monospace`;
-      g.fillText(lines[k], W * 0.06, y0 + bh + bh * 0.42);
+  g.fillStyle = '#F2F2EE'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#111';
+  const rowH = 0.84 / lines.length;
+  lines.forEach((line, k) => {
+    const y0 = H * (0.08 + k * rowH), bh = H * rowH * 0.55;
+    let x = W * 0.06;
+    while (x < W * 0.94) {
+      const bw = 1 + Math.floor(r() * 4);
+      if (r() < 0.55) g.fillRect(x, y0, bw, bh);
+      x += bw + 1;
     }
+    g.font = `${Math.round(bh * 0.42)}px ui-monospace, monospace`;
+    g.fillText(line, W * 0.06, y0 + bh + bh * 0.42);
   });
-}
+}, 1.5);
 
-function grilleTexture(wmm, hmm) {
-  return canvasTex(Math.round(wmm * PX), Math.round(hmm * PX), (g, W, H) => {
-    g.fillStyle = '#2C2D30'; g.fillRect(0, 0, W, H);
-    g.fillStyle = '#060607';
-    const s = 0.7 * PX;
-    for (let y = s; y < H - s / 2; y += s) for (let x = s + ((y / s) % 2) * s / 2; x < W - s / 2; x += s) {
-      g.beginPath(); g.arc(x, y, s * 0.28, 0, Math.PI * 2); g.fill();
-    }
-  });
-}
+const grilleTexture = (wmm, hmm) => mmCanvas(wmm, hmm, (g, W, H) => {
+  g.fillStyle = '#2C2D30'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#060607';
+  const s = 0.7 * PX;
+  for (let y = s; y < H - s / 2; y += s) for (let x = s + ((y / s) % 2) * s / 2; x < W - s / 2; x += s) {
+    g.beginPath(); g.arc(x, y, s * 0.28, 0, Math.PI * 2); g.fill();
+  }
+});
 
-function textDecal(wmm, hmm, draw) {
-  return canvasTex(Math.round(wmm * PX * 2), Math.round(hmm * PX * 2), draw);
+function write(g, text, x, y, px, weight = 500) {
+  g.font = `${weight} ${px}px system-ui, sans-serif`;
+  g.fillText(text, x, y);
 }
 
 /** Fine print is drawn as grey hairlines — reads as small text without inventing any. */
-function finePrint(g, x, y, w, rows, lh, color, r) {
+function finePrint(g, x, y, w, rows, lh, color, seed) {
+  const r = rng(seed);
   g.fillStyle = color;
   for (let i = 0; i < rows; i++) {
     let cx = x;
     const end = x + w * (0.55 + r() * 0.45);
-    while (cx < end) { const ww = 6 + r() * 26; g.fillRect(cx, y + i * lh, Math.min(ww, end - cx), lh * 0.42); cx += ww + 4 + r() * 5; }
+    while (cx < end) {
+      const ww = 6 + r() * 26;
+      g.fillRect(cx, y + i * lh, Math.min(ww, end - cx), lh * 0.42);
+      cx += ww + 4 + r() * 5;
+    }
   }
 }
 
-// ---------- builder ----------
+// Battery and chip labels: each returns a `draw(ctx, W, H)`. Battery text is sized in hundredths of
+// the label's width (`u`). The wording is our own, not the makers' artwork.
 
-export function buildDetailedInterior(phone, W, H, D, side, cornerR = 5 * MM) {
-  const root = new THREE.Group();
-  const g = new THREE.Group(); // viewer space
-  if (side < 0) g.rotation.y = Math.PI;
-  root.add(g);
+/** Two lines of text low on an iPhone's battery, fine print under them; `y` is a fraction of the height. */
+const iphoneBatteryLabel = ({ lines, x, y, size, step, printGap, printRows, printStep, seed, bg = '#131416', print = 'rgba(220,220,216,0.32)' }) => (c, W, H) => {
+  const u = W / 100;
+  c.fillStyle = bg; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#DCDCD9';
+  lines.forEach((line, i) => write(c, line, x * u, H * y + i * step * u, size * u));
+  finePrint(c, x * u, H * y + (step + printGap) * u, (100 - 2 * x) * u, printRows, printStep * u, print, seed);
+};
+
+/** A phone maker's replaceable pack: big code, details, optional name and coloured band. */
+const packLabel = ({ code, lines, logo, bg = '#131416', ink = '#E4E4E1', band }) => (c, W, H) => {
+  const u = W / 100, y = H * 0.3;
+  c.fillStyle = bg; c.fillRect(0, 0, W, H);
+  if (band) { c.fillStyle = band; c.fillRect(0, H * 0.1, W, H * 0.08); }
+  c.fillStyle = ink;
+  if (logo) write(c, logo, 8 * u, y, 7 * u, 800);
+  write(c, code, 8 * u, y + 14 * u, 11 * u, 800);
+  lines.forEach((line, i) => write(c, line, 8 * u, y + 23 * u + i * 6.5 * u, 4.6 * u));
+  finePrint(c, 8 * u, y + 26 * u + lines.length * 6.5 * u, 84 * u, 6, 4.4 * u, 'rgba(220,220,216,0.3)', code.length * 13);
+};
+
+function redmiBatteryLabel(c, W, H) {
+  const u = W / 100;
+  c.fillStyle = '#131416'; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#E9E9E6';
+  write(c, 'mi', 6 * u, 13 * u, 7 * u, 700);
+  write(c, 'BM46', 6 * u, 29 * u, 9 * u, 700);
+  write(c, 'Li-ion Polymer Battery · 3.85 V', 6 * u, 35 * u, 3.2 * u);
+  write(c, '4050 mAh · 15.6 Wh', 6 * u, 40 * u, 3.2 * u);
+  finePrint(c, 6 * u, 46 * u, 86 * u, 12, 4.2 * u, 'rgba(225,225,222,0.32)', 21);
+  c.strokeStyle = 'rgba(230,230,226,0.8)'; c.lineWidth = 0.5 * u;
+  for (let i = 0; i < 6; i++) { c.beginPath(); c.arc((9 + i * 8) * u, H - 12 * u, 2.6 * u, 0, Math.PI * 2); c.stroke(); }
+  c.strokeRect(72 * u, 8 * u, 20 * u, 20 * u);
+}
+
+/** "A15 Bionic" on two lines, fine print below. Positions and sizes are fractions of the package. */
+const chipLabel = (name, { x, size2, y2, printW, seed }) => (c, W, H) => {
+  const [line1, line2 = ''] = name.split(' ');
+  c.fillStyle = '#E4E4E1';
+  write(c, line1, W * x, H * 0.45, W * 0.2, 600);
+  write(c, line2.toUpperCase(), W * (x + 0.02), H * y2, W * size2);
+  finePrint(c, W * x, H * (y2 + 0.12), W * printW, 2, H * 0.06, 'rgba(210,210,206,0.45)', seed);
+};
+
+// ---------- parts ----------
+
+/**
+ * The parts all layouts are built from, bound to one phone's size. Each adds itself to `g`.
+ * Part sizes are in mm and heights (`z`) in mm above the mid-plate, except the points of
+ * `flex` and `coax`, whose heights are mm above the plate's centre. Rectangles from `R` are in metres.
+ */
+function makeTools(phone, g, W, H, D, cornerR) {
+  const IW = W - 3.2 * MM, IH = H - 3.2 * MM;
+  const room = D / 2 - 1.4 * MM; // metres between the mid-plate and the lifted cover
+  const up = (z) => Z0 + z * MM;
 
   // everything inside has to stay within the frame's rounded opening, or square corners poke through it
   const inA = W / 2 - 1.5 * MM, inB = H / 2 - 1.5 * MM, inR = Math.max(cornerR - 1.5 * MM, 0.5 * MM);
-  const plate = new THREE.Mesh(slab(W - 2.4 * MM, H - 2.4 * MM, Math.max(cornerR - 1.2 * MM, 1 * MM), 0.6 * MM), mats.plate);
-  plate.receiveShadow = true;
-  root.add(plate);
-
-  const IW = W - 3.2 * MM, IH = H - 3.2 * MM;
-  const Z0 = 0.3 * MM; // top of the mid-plate
-  const room = D / 2 - 1.4 * MM;
-
-  // u,v rectangle → centre/size in metres
   const outside = (x, y) => {
     const ax = Math.abs(x), ay = Math.abs(y);
     if (ax > inA || ay > inB) return true;
@@ -185,543 +228,406 @@ export function buildDetailedInterior(phone, W, H, D, side, cornerR = 5 * MM) {
   };
   // shrink a rectangle (from the side facing the nearest corner) until all four corners are inside the opening
   const fit = (r) => {
+    const step = 0.2 * MM;
     for (let i = 0; i < 400; i++) {
       const bad = [[1, 1], [1, -1], [-1, 1], [-1, -1]].find(([sx, sy]) => outside(r.x + sx * r.w / 2, r.y + sy * r.h / 2));
       if (!bad) break;
       const [sx, sy] = bad;
-      const step = 0.2 * MM;
-      // trim whichever side is closer to the rounded corner's straight edge
+      // trim whichever side is closer to the rounded corner's straight edge; thin strips are shortened instead
       const overX = Math.abs(r.x + sx * r.w / 2) - (inA - inR), overY = Math.abs(r.y + sy * r.h / 2) - (inB - inR);
-      if (overX < overY && r.w > 1 * MM) { r.w -= step; r.x -= sx * step / 2; }
-      else if (r.h > 1 * MM) { r.h -= step; r.y -= sy * step / 2; }
-      else if (r.w > 1 * MM) { r.w -= step; r.x -= sx * step / 2; } // thin strips: shorten instead
+      const wide = r.w > 1 * MM, tall = r.h > 1 * MM;
+      if (wide && (overX < overY || !tall)) { r.w -= step; r.x -= sx * step / 2; }
+      else if (tall) { r.h -= step; r.y -= sy * step / 2; }
       else break;
     }
     return r;
   };
+  /** u,v rectangle → centre and size in metres, trimmed to the opening. */
   const R = (u0, v0, u1, v1) => fit({ x: ((u0 + u1) / 2 - 0.5) * IW, y: ((v0 + v1) / 2 - 0.5) * IH, w: (u1 - u0) * IW, h: (v1 - v0) * IH });
   const P = (u, v) => new THREE.Vector2((u - 0.5) * IW, (v - 0.5) * IH);
 
-  const add = (m, parent = g) => { m.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); parent.add(m); return m; };
-
-  const box = (r, t, mat, z = Z0, rad = 0.35 * MM) => {
-    const m = new THREE.Mesh(new RoundedBoxGeometry(r.w, r.h, t, 2, Math.min(rad, t / 2 - 1e-5, r.w / 2, r.h / 2)), mat);
-    m.position.set(r.x, r.y, z + t / 2);
-    return add(m);
-  };
-  const decal = (r, tex, z, { transparent = true, rough = 0.6, metal = 0 } = {}) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(r.w, r.h), new THREE.MeshStandardMaterial({ map: tex, transparent, roughness: rough, metalness: metal, depthWrite: !transparent }));
-    m.position.set(r.x, r.y, z + 0.02 * MM);
-    m.castShadow = false;
-    g.add(m);
+  /** Add a mesh at x, y, z (metres). `solid` also makes it cast and receive shadows. */
+  const place = (geo, mat, x, y, z, parent = g) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    parent.add(m);
     return m;
   };
-  const screw = (u, v, z, light = false) => {
-    const p = P(u, v);
-    const s = new THREE.Mesh(new THREE.CylinderGeometry(0.85 * MM, 0.9 * MM, 0.35 * MM, 20), light ? M.screwLight : M.screw);
-    s.rotation.x = Math.PI / 2;
-    s.position.set(p.x, p.y, z + 0.18 * MM);
-    add(s);
-    const slot = new THREE.Mesh(new THREE.PlaneGeometry(0.9 * MM, 0.18 * MM), M.coax);
-    slot.position.set(p.x, p.y, z + 0.37 * MM);
-    slot.rotation.z = 0.6;
-    g.add(slot);
-    const slot2 = slot.clone(); slot2.rotation.z = 0.6 + Math.PI / 2; g.add(slot2);
+  const shadows = (o) => o.traverse((m) => { if (m.isMesh) m.castShadow = m.receiveShadow = true; });
+  const solid = (...args) => {
+    const m = place(...args);
+    shadows(m);
+    return m;
   };
-  const shield = (u0, v0, u1, v1, t, opts = {}) => {
+
+  /** Rounded box `t` thick standing at height `z`; returns the height of its top. */
+  const box = (r, t, mat, z = 0, rad = 0.35) => {
+    const T = Math.min(t * MM, room);
+    solid(new RoundedBoxGeometry(r.w, r.h, T, 2, Math.min(rad * MM, T / 2 - 1e-5, r.w / 2, r.h / 2)), mat, r.x, r.y, up(z) + T / 2);
+    return z + T / MM;
+  };
+  const decal = (r, map, z, opaque = false) => {
+    const mat = new THREE.MeshStandardMaterial({ map, transparent: !opaque, roughness: opaque ? 0.8 : 0.6, metalness: 0, depthWrite: opaque });
+    place(new THREE.PlaneGeometry(r.w, r.h), mat, r.x, r.y, up(z + 0.02));
+  };
+  /** Transparent print covering `r`, drawn by `draw(ctx, w, h)`. */
+  const print = (r, z, draw) => decal(r, mmCanvas(r.w / MM, r.h / MM, draw, 2), z);
+  /** Opaque sticker or grille; `texture(wmm, hmm)` makes its picture. */
+  const sticker = ([u0, v0, u1, v1], z, texture) => decal(R(u0, v0, u1, v1), texture((u1 - u0) * IW / MM, (v1 - v0) * IH / MM), z, true);
+
+  const screws = (z, points, mat = M.screw) => {
+    for (const [u, v] of points) {
+      const { x, y } = P(u, v);
+      solid(new THREE.CylinderGeometry(0.85 * MM, 0.9 * MM, 0.35 * MM, 20), mat, x, y, up(z + 0.18)).rotation.x = Math.PI / 2;
+      for (const turn of [0, Math.PI / 2]) place(new THREE.PlaneGeometry(0.9 * MM, 0.18 * MM), M.coax, x, y, up(z + 0.37)).rotation.z = 0.6 + turn;
+    }
+  };
+  /** Shield can with its decal; returns the height of its top. */
+  const shield = (u0, v0, u1, v1, t, { mat = M.shield, z = BOARD, ...marks }) => {
     const r = R(u0, v0, u1, v1);
-    box(r, t, opts.dark ? M.shieldDark : M.shield, opts.z ?? Z0 + 0.8 * MM, 0.5 * MM);
-    decal(r, shieldDecal(r.w / MM, r.h / MM, opts), (opts.z ?? Z0 + 0.8 * MM) + t);
-    return { r, top: (opts.z ?? Z0 + 0.8 * MM) + t };
+    const top = box(r, t, mat, z, 0.5);
+    decal(r, shieldDecal(r.w / MM, r.h / MM, marks), top);
+    return top;
   };
   const pcb = (u0, v0, u1, v1, seed) => {
-    const r = R(u0, v0, u1, v1);
-    const t = 0.8 * MM;
+    const r = R(u0, v0, u1, v1), t = BOARD * MM;
     const top = new THREE.MeshStandardMaterial({ map: pcbTexture(r.w / MM, r.h / MM, seed), roughness: 0.55, metalness: 0.15 });
-    const m = new THREE.Mesh(new THREE.BoxGeometry(r.w, r.h, t), [M.pcbEdge, M.pcbEdge, M.pcbEdge, M.pcbEdge, top, M.pcbEdge]);
-    m.position.set(r.x, r.y, Z0 + t / 2);
-    add(m);
+    solid(new THREE.BoxGeometry(r.w, r.h, t), [M.pcbEdge, M.pcbEdge, M.pcbEdge, M.pcbEdge, top, M.pcbEdge], r.x, r.y, Z0 + t / 2);
     // raised passives so the board has real relief when light rakes across it
     const n = Math.round((r.w * r.h) / (MM * MM) / 9);
-    const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.2 }), n);
+    const parts = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.2 }), n);
     const rr = rng(seed * 7 + 3);
-    const mtx = new THREE.Matrix4(), col = new THREE.Color();
+    const part = new THREE.Object3D(), col = new THREE.Color();
     const palette = ['#1E1F21', '#B39A6C', '#8E9194', '#2B2B29'];
     for (let i = 0; i < n; i++) {
+      // the order of the random draws decides the board's look
       const big = rr() < 0.06;
-      const sx = (big ? 1.6 + rr() * 2.4 : 0.35 + rr() * 0.6) * MM, sy = (big ? 1.2 + rr() * 2 : 0.2 + rr() * 0.3) * MM, sz = (big ? 0.45 : 0.25 + rr() * 0.2) * MM;
-      const rot = rr() < 0.5;
-      mtx.compose(
-        new THREE.Vector3(r.x + (rr() - 0.5) * (r.w - 1 * MM), r.y + (rr() - 0.5) * (r.h - 1 * MM), Z0 + t + sz / 2),
-        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rot ? Math.PI / 2 : 0),
-        new THREE.Vector3(sx, sy, sz),
-      );
-      inst.setMatrixAt(i, mtx);
-      inst.setColorAt(i, col.set(palette[Math.floor(rr() * palette.length)]));
+      const sx = big ? 1.6 + rr() * 2.4 : 0.35 + rr() * 0.6, sy = big ? 1.2 + rr() * 2 : 0.2 + rr() * 0.3, sz = big ? 0.45 : 0.25 + rr() * 0.2;
+      part.scale.set(sx * MM, sy * MM, sz * MM);
+      part.rotation.z = rr() < 0.5 ? Math.PI / 2 : 0;
+      part.position.set(r.x + (rr() - 0.5) * (r.w - 1 * MM), r.y + (rr() - 0.5) * (r.h - 1 * MM), Z0 + t + sz * MM / 2);
+      part.updateMatrix();
+      parts.setMatrixAt(i, part.matrix);
+      parts.setColorAt(i, col.set(palette[Math.floor(rr() * palette.length)]));
     }
-    inst.castShadow = true;
-    g.add(inst);
-    return { r, top: Z0 + t };
+    parts.castShadow = true;
+    g.add(parts);
   };
-  const connector = (u0, v0, u1, v1, z) => {
+  const connector = (u0, v0, u1, v1, z = BOARD) => {
     const r = R(u0, v0, u1, v1);
-    box(r, 0.7 * MM, M.connector, z, 0.15 * MM);
-    const pins = new THREE.Mesh(new THREE.PlaneGeometry(r.w * 0.86, r.h * 0.3), M.gold);
-    pins.position.set(r.x, r.y, z + 0.72 * MM);
-    g.add(pins);
+    box(r, 0.7, M.connector, z, 0.15);
+    place(new THREE.PlaneGeometry(r.w * 0.86, r.h * 0.3), M.gold, r.x, r.y, up(z + 0.72));
   };
-  /** Flat flex cable along a path of [u, v, zAbove] points. */
-  const flex = (pts, widthMm, mat) => {
-    const w = widthMm * MM, t = 0.12 * MM;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = P(pts[i][0], pts[i][1]), b = P(pts[i + 1][0], pts[i + 1][1]);
-      const za = pts[i][2] * MM, zb = pts[i + 1][2] * MM;
+  /** Flat flex cable along a path of [u, v, z] points. */
+  const flex = (points, widthMm, mat) => {
+    const w = widthMm * MM;
+    for (let i = 1; i < points.length; i++) {
+      const [[ua, va, za], [ub, vb, zb]] = [points[i - 1], points[i]];
+      const a = P(ua, va), b = P(ub, vb);
       const len = Math.hypot(b.x - a.x, b.y - a.y) + w * 0.5;
-      const m = new THREE.Mesh(new THREE.BoxGeometry(len, w, t), mat);
-      m.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, (za + zb) / 2);
+      const m = solid(new THREE.BoxGeometry(len, w, 0.12 * MM), mat, (a.x + b.x) / 2, (a.y + b.y) / 2, (za + zb) / 2 * MM);
       m.rotation.z = Math.atan2(b.y - a.y, b.x - a.x);
-      m.rotation.y = -Math.atan2(zb - za, len) * Math.cos(m.rotation.z);
-      add(m);
+      m.rotation.y = -Math.atan2((zb - za) * MM, len) * Math.cos(m.rotation.z);
     }
   };
-  const coax = (pts, rMm = 0.45) => {
-    const curve = new THREE.CatmullRomCurve3(pts.map(([u, v, z]) => { const p = P(u, v); return new THREE.Vector3(p.x, p.y, z * MM); }));
-    add(new THREE.Mesh(new THREE.TubeGeometry(curve, 48, rMm * MM, 8), M.coax));
+  const coax = (points) => {
+    const curve = new THREE.CatmullRomCurve3(points.map(([u, v, z]) => new THREE.Vector3(...P(u, v), z * MM)));
+    solid(new THREE.TubeGeometry(curve, 48, 0.45 * MM, 8), M.coax, 0, 0, 0);
   };
-  const camera = (u, v, sizeMm, zTop, { square = true, lenses = 1 } = {}) => {
-    const p0 = P(u, v);
-    const fr = fit({ x: p0.x, y: p0.y, w: sizeMm * MM, h: sizeMm * MM });
-    const p = { x: fr.x, y: fr.y };
-    const s = Math.min(fr.w, fr.h);
-    const h = new THREE.Mesh(new RoundedBoxGeometry(s, s, zTop - Z0, 2, 0.6 * MM), M.plastic);
-    h.position.set(p.x, p.y, Z0 + (zTop - Z0) / 2);
-    add(h);
+  const camera = (u, v, sizeMm, top, lenses = 1) => {
+    const zTop = Z0 + Math.min(top * MM, room), h = zTop - Z0;
+    const r = fit({ x: (u - 0.5) * IW, y: (v - 0.5) * IH, w: sizeMm * MM, h: sizeMm * MM });
+    const s = Math.min(r.w, r.h);
+    solid(new RoundedBoxGeometry(s, s, h, 2, 0.6 * MM), M.plastic, r.x, r.y, Z0 + h / 2);
     for (let i = 0; i < lenses; i++) {
       const l = lens(s * (lenses > 1 ? 0.2 : 0.3), 0.5 * MM);
-      const off = lenses > 1 ? (i - (lenses - 1) / 2) * s * 0.45 : 0;
-      l.position.set(p.x + off, p.y, zTop + 0.1 * MM);
-      add(l);
+      l.position.set(r.x + (i - (lenses - 1) / 2) * s * 0.45, r.y, zTop + 0.1 * MM);
+      shadows(l);
+      g.add(l);
     }
-    if (!square) h.scale.set(1, 0.8, 1);
   };
-  const partRect = (id) => {
-    const p = (phone.teardown.parts ?? []).find((q) => q.id === id);
-    return p ? R(p.u, p.v, p.u + p.w, p.v + p.h) : null;
-  };
-
-  // chassis rim so the plate reads as a machined mid-frame
-  {
-    const rim = 1.1 * MM, t = Math.min(room, 1.6 * MM);
-    const edges = [R(0, 0, 1, 0.012), R(0, 0.988, 1, 1), R(0, 0, 0.018, 1), R(0.982, 0, 1, 1)];
-    for (const e of edges) box(e, t, M.chassis, Z0, 0.2 * MM);
-    void rim;
-  }
-
-  let battery = null;
-  const layout = phone.look?.backLayout;
-  const battTop = Z0 + Math.min(room, 3.2 * MM) - 0.1 * MM;
-
-  const makeBattery = (r, drawLabel, extra) => {
+  /**
+   * The battery pouch, where `teardown.parts` puts it, with the label drawn by `drawLabel`.
+   * `mark`: maker's logo, x/y as fractions of the pack from its centre, size in mm.
+   * `tabs`: black pull tabs under the bottom edge at ±x, x/w as fractions of its width, len/drop in mm.
+   */
+  const battery = (drawLabel, { mark, tabs } = {}) => {
+    const p = phone.teardown.parts.find((q) => q.id === 'battery');
+    const r = R(p.u, p.v, p.u + p.w, p.v + p.h);
+    const zTop = Z0 + Math.min(room, 3.2 * MM) - 0.1 * MM, t = zTop - Z0 - 0.15 * MM;
     const b = new THREE.Group();
-    const t = battTop - Z0 - 0.15 * MM;
-    const body = new THREE.Mesh(slab(r.w, r.h, 1.6 * MM, t, 0.5 * MM), M.pouch);
-    b.add(body);
-    const label = new THREE.Mesh(new THREE.PlaneGeometry(r.w - 1.2 * MM, r.h - 1.2 * MM),
-      new THREE.MeshStandardMaterial({ map: textDecal((r.w - 1.2 * MM) / MM, (r.h - 1.2 * MM) / MM, drawLabel), roughness: 0.7, metalness: 0, envMapIntensity: 0.3 }));
-    label.position.z = t / 2 + 0.03 * MM;
-    b.add(label);
-    extra?.(b, t);
-    b.position.set(r.x, r.y, Z0 + 0.15 * MM + t / 2);
+    b.position.set(r.x, r.y, up(0.15) + t / 2);
     b.userData.liftDir = 1; // viewer space: +z is always towards the viewer
-    add(b);
-    // adhesive strips left behind on the mid-plate when the battery comes out
-    for (let i = 0; i < 2; i++) {
-      const s = new THREE.Mesh(new THREE.PlaneGeometry(r.w * 0.16, r.h * 0.8), M.adhesive);
-      s.position.set(r.x + (i ? 1 : -1) * r.w * 0.22, r.y, Z0 + 0.05 * MM);
-      g.add(s);
+    place(slab(r.w, r.h, 1.6 * MM, t, 0.5 * MM), M.pouch, 0, 0, 0, b);
+    const lw = r.w - 1.2 * MM, lh = r.h - 1.2 * MM;
+    const label = new THREE.MeshStandardMaterial({ map: mmCanvas(lw / MM, lh / MM, drawLabel, 2), roughness: 0.7, metalness: 0, envMapIntensity: 0.3 });
+    place(new THREE.PlaneGeometry(lw, lh), label, 0, 0, t / 2 + 0.03 * MM, b);
+    if (mark) {
+      const logo = logoMesh(mark.name, mark.size * MM, plain(mark.color, 0.5));
+      logo.scale.x *= -1; // read from the front, not from behind
+      logo.position.set(mark.x * r.w, mark.y * r.h, t / 2 + 0.06 * MM);
+      b.add(logo);
     }
-    battery = b;
+    if (tabs) {
+      for (const x of [-tabs.x, tabs.x]) place(new THREE.PlaneGeometry(r.w * tabs.w, tabs.len * MM), M.flexBlack, x * r.w, -r.h / 2 - tabs.drop * MM, -t / 2 + 0.1 * MM, b);
+    }
+    shadows(b);
+    g.add(b);
+    // adhesive strips left behind on the mid-plate when the battery comes out
+    for (const side of [-1, 1]) place(new THREE.PlaneGeometry(r.w * 0.16, r.h * 0.8), M.adhesive, r.x + side * r.w * 0.22, r.y, up(0.05));
     return b;
   };
 
-  if (layout === 'redmi') {
-    // --- Redmi Note 3, back cover off (viewed from behind) ---
-    // top: black plastic antenna cover over the board
-    box(R(0.03, 0.935, 0.97, 0.99), Math.min(room, 2.2 * MM), M.plastic, Z0, 0.4 * MM);
-    screw(0.08, 0.962, Z0 + 2.2 * MM); screw(0.92, 0.962, Z0 + 2.2 * MM);
-    // main board fills the top third
-    const board = pcb(0.03, 0.62, 0.97, 0.935, 11);
-    // rear camera module poking through
-    camera(0.445, 0.885, 9.5, Math.min(Z0 + room, Z0 + 2.6 * MM));
-    // shield cans
-    shield(0.05, 0.69, 0.25, 0.8, 0.5 * MM, { holes: 6, seed: 4 });
-    const soc = shield(0.53, 0.64, 0.77, 0.86, 0.55 * MM, { holes: 0, seed: 5 });
-    shield(0.56, 0.865, 0.84, 0.925, 0.5 * MM, { holes: 3, seed: 6 });
-    shield(0.79, 0.7, 0.94, 0.8, 0.5 * MM, { holes: 4, seed: 7 });
-    shield(0.42, 0.635, 0.52, 0.71, 0.45 * MM, { holes: 2, seed: 8 });
-    // serial sticker on the big can
-    decal(R(0.57, 0.7, 0.75, 0.77), barcodeTexture(0.18 * IW / MM, 0.07 * IH / MM, 9, ['SN 1234 5678 90', 'IMEI 86 000000 000000']), soc.top + 0.01 * MM, { transparent: false, rough: 0.8 });
-    // board-to-board connectors with orange flex
-    connector(0.26, 0.64, 0.4, 0.675, board.top);
-    connector(0.8, 0.64, 0.93, 0.675, board.top);
-    flex([[0.33, 0.655, 1.9], [0.33, 0.61, 1.6], [0.27, 0.58, 3.1]], 4, M.flexOrange);
-    flex([[0.86, 0.655, 1.9], [0.93, 0.6, 1.2], [0.94, 0.3, 0.6]], 3, M.flexOrange);
-    // fingerprint sensor flex (black) snaking up from the cover
-    flex([[0.1, 0.66, 1.8], [0.2, 0.64, 1.9], [0.24, 0.6, 2.4]], 2.4, M.flexBlack);
-    // antenna coax down the right edge to the sub-board
-    coax([[0.95, 0.66, 1.5], [0.955, 0.4, 1.0], [0.95, 0.12, 1.2]]);
-    screw(0.08, 0.64, board.top, true); screw(0.94, 0.9, board.top, true); screw(0.5, 0.92, board.top, true);
+  // iPhone parts
 
-    // battery: big black pouch with a printed label (our own label, not Xiaomi's artwork)
-    const br = partRect('battery') ?? R(0.05, 0.11, 0.9, 0.61);
-    makeBattery(br, (c, Wp, Hp) => {
-      const rr = rng(21);
-      c.fillStyle = '#131416'; c.fillRect(0, 0, Wp, Hp);
-      const u = Wp / 100;
-      c.fillStyle = '#E9E9E6';
-      c.font = `700 ${7 * u}px system-ui, sans-serif`; c.fillText('mi', 6 * u, 13 * u);
-      c.font = `700 ${9 * u}px system-ui, sans-serif`; c.fillText('BM46', 6 * u, 29 * u);
-      c.font = `500 ${3.2 * u}px system-ui, sans-serif`;
-      c.fillText('Li-ion Polymer Battery · 3.85 V', 6 * u, 35 * u);
-      c.fillText('4050 mAh · 15.6 Wh', 6 * u, 40 * u);
-      finePrint(c, 6 * u, 46 * u, 86 * u, 12, 4.2 * u, 'rgba(225,225,222,0.32)', rr);
-      c.strokeStyle = 'rgba(230,230,226,0.8)'; c.lineWidth = 0.5 * u;
-      for (let i = 0; i < 6; i++) { c.beginPath(); c.arc((9 + i * 8) * u, Hp - 12 * u, 2.6 * u, 0, Math.PI * 2); c.stroke(); }
-      c.strokeRect(72 * u, 8 * u, 20 * u, 20 * u);
-    });
-    // bottom speaker / antenna enclosure
-    const spk = R(0.03, 0.012, 0.97, 0.095);
-    box(spk, Math.min(room, 2.2 * MM), M.plastic, Z0, 0.5 * MM);
-    decal(R(0.34, 0.03, 0.66, 0.08), grilleTexture(0.32 * IW / MM, 0.05 * IH / MM), Z0 + Math.min(room, 2.2 * MM), { transparent: false, rough: 0.8 });
-    screw(0.07, 0.05, Z0 + 2.2 * MM); screw(0.93, 0.05, Z0 + 2.2 * MM);
-    box(R(0.8, 0.035, 0.86, 0.07), 0.3 * MM, M.gold, Z0 + 2.2 * MM, 0.1 * MM); // spring contacts
+  const chip = (r, label) => print(r, box(r, 0.7, M.chip, BOARD, 0.2), chipLabel(phone.specs.processor.chip, label));
+  /** Taptic Engine block with its printed name. */
+  const taptic = (r, { size = 0.24, x = 0.2, y2 = 0.76 } = {}) => print(r, box(r, 2.0, M.plastic, 0, 0.5), (c, w, h) => {
+    c.fillStyle = '#E8E8E4';
+    write(c, 'TAPTIC', w * x, h * 0.46, h * size, 700);
+    write(c, 'ENGINE', w * x, h * y2, h * size, 700);
+  });
+  const loudspeaker = (r, t, grille, screwPoints) => {
+    const top = box(r, t, M.shieldDark, 0, 0.5);
+    sticker(grille, top, grilleTexture);
+    screws(top, screwPoints, M.screwLight);
+  };
 
-  } else if (layout === 'iphone13' || layout === 'iphone11') {
-    // --- iPhone 13 mini / 13 / 11, display off (viewed from the front) ---
-    const [chipName, chipLine = ''] = (phone.specs?.processor?.chip ?? 'A15 Bionic').split(' ');
-    const mah = phone.specs?.batteryMah ?? 2406;
-    // logic board runs down the left side
-    const board = pcb(0.035, 0.3, 0.32, 0.975, 31);
-    // A15 package, exposed
-    const a15 = R(0.07, 0.53, 0.29, 0.69);
-    box(a15, 0.7 * MM, M.chip, board.top, 0.2 * MM);
-    decal(a15, textDecal(a15.w / MM, a15.h / MM, (c, Wp, Hp) => {
-      c.fillStyle = '#E4E4E1';
-      c.font = `600 ${Wp * 0.2}px system-ui, sans-serif`;
-      c.fillText(chipName, Wp * 0.2, Hp * 0.45);
-      c.font = `500 ${Wp * 0.09}px system-ui, sans-serif`;
-      c.fillText(chipLine.toUpperCase(), Wp * 0.22, Hp * 0.6);
-      finePrint(c, Wp * 0.2, Hp * 0.72, Wp * 0.6, 2, Hp * 0.06, 'rgba(210,210,206,0.45)', rng(3));
-    }), board.top + 0.7 * MM);
-    // board shields and connectors
-    shield(0.06, 0.72, 0.3, 0.8, 0.45 * MM, { holes: 0, seed: 32, dark: true });
-    shield(0.06, 0.34, 0.3, 0.48, 0.45 * MM, { holes: 0, seed: 33 });
-    for (let i = 0; i < 4; i++) connector(0.08 + (i % 2) * 0.12, 0.83 + Math.floor(i / 2) * 0.05, 0.18 + (i % 2) * 0.12, 0.865 + Math.floor(i / 2) * 0.05, board.top);
-    connector(0.2, 0.49, 0.3, 0.52, board.top);
-    screw(0.07, 0.95, board.top); screw(0.28, 0.95, board.top); screw(0.07, 0.31, board.top);
+  // parts of the removable-battery phones
 
-    // top: TrueDepth / front camera modules and the big rear-camera bracket
-    camera(0.3, 0.955, 6, Z0 + 2.1 * MM);
-    camera(0.55, 0.965, 7, Z0 + 2.1 * MM, { lenses: 2 });
-    const camBracket = shield(0.44, 0.785, 0.9, 0.94, 0.5 * MM, { holes: 0, seed: 34, z: Z0 + 1.5 * MM });
-    screw(0.8, 0.9, camBracket.top, true); screw(0.8, 0.83, camBracket.top, true);
-    shield(0.2, 0.885, 0.38, 0.935, 0.4 * MM, { seed: 35, dark: true, z: Z0 + 1.2 * MM });
-    // flex cables linking board to battery connector and cameras
-    flex([[0.3, 0.81, 1.5], [0.4, 0.78, 1.6], [0.42, 0.765, 1.4]], 3, M.flexBlack);
-    flex([[0.3, 0.87, 1.5], [0.45, 0.86, 2.0]], 2.5, M.flexBlack);
-    connector(0.36, 0.73, 0.45, 0.76, Z0 + 0.8 * MM);
-
-    // battery: black pouch, Apple mark and printed text (L-shaped pack approximated as a rectangle)
-    const br = partRect('battery') ?? R(0.32, 0.16, 0.97, 0.76);
-    makeBattery(br, (c, Wp, Hp) => {
-      c.fillStyle = '#131416'; c.fillRect(0, 0, Wp, Hp);
-      const u = Wp / 100;
-      c.fillStyle = '#DCDCD9';
-      c.font = `500 ${3.6 * u}px system-ui, sans-serif`;
-      c.fillText('Rechargeable Li-ion Battery', 10 * u, Hp * 0.74);
-      c.fillText(`${mah} mAh`, 10 * u, Hp * 0.74 + 5 * u);
-      finePrint(c, 10 * u, Hp * 0.74 + 9 * u, 80 * u, 5, 4 * u, 'rgba(220,220,216,0.32)', rng(41));
-    }, (b, t) => {
-      const logo = logoMesh('apple', 5.5 * MM, new THREE.MeshStandardMaterial({ color: '#DCDCD9', roughness: 0.5 }));
-      logo.scale.x *= -1; // read from the front, not from behind
-      logo.position.set(-br.w * 0.3, -br.h * 0.12, t / 2 + 0.06 * MM);
-      b.add(logo);
-      // black pull tabs at the bottom edge
-      for (const sx of [-0.25, 0.25]) {
-        const tab = new THREE.Mesh(new THREE.PlaneGeometry(br.w * 0.18, 4 * MM), M.flexBlack);
-        tab.position.set(sx * br.w, -br.h / 2 - 1.4 * MM, -t / 2 + 0.1 * MM);
-        b.add(tab);
-      }
-    });
-
-    // SIM reader
-    const sim = R(0.05, 0.17, 0.32, 0.29);
-    box(sim, 0.9 * MM, M.shield, Z0, 0.3 * MM);
-    for (let i = 0; i < 6; i++) {
-      const pad = new THREE.Mesh(new THREE.PlaneGeometry(2.2 * MM, 1.4 * MM), M.gold);
-      pad.position.set(sim.x + ((i % 2) - 0.5) * sim.w * 0.4, sim.y + (Math.floor(i / 2) - 1) * 2.4 * MM, Z0 + 0.92 * MM);
-      g.add(pad);
-    }
-    // Taptic Engine
-    const tap = R(0.09, 0.055, 0.36, 0.14);
-    box(tap, 2.0 * MM, M.plastic, Z0, 0.5 * MM);
-    decal(tap, textDecal(tap.w / MM, tap.h / MM, (c, Wp, Hp) => {
-      c.fillStyle = '#E8E8E4';
-      c.font = `700 ${Hp * 0.24}px system-ui, sans-serif`;
-      c.fillText('TAPTIC', Wp * 0.2, Hp * 0.46);
-      c.fillText('ENGINE', Wp * 0.2, Hp * 0.76);
-    }), Z0 + 2.0 * MM);
-    // loudspeaker + Lightning port assembly
-    const spk = R(0.66, 0.015, 0.97, 0.14);
-    box(spk, 2.1 * MM, M.shieldDark, Z0, 0.5 * MM);
-    decal(R(0.7, 0.03, 0.93, 0.12), grilleTexture(0.23 * IW / MM, 0.09 * IH / MM), Z0 + 2.1 * MM, { transparent: false, rough: 0.8 });
-    box(R(0.38, 0.012, 0.64, 0.06), 1.3 * MM, M.shield, Z0, 0.4 * MM);
-    flex([[0.38, 0.1, 1.0], [0.5, 0.14, 1.0], [0.64, 0.12, 1.0]], 2.5, M.flexBlack);
-    screw(0.7, 0.13, Z0 + 2.1 * MM, true); screw(0.94, 0.13, Z0 + 2.1 * MM, true);
-
-
-  } else if (layout === 'iphone17pro') {
-    // --- iPhone 17 Pro, display off (viewed from the front) ---
-    // board moved up under the camera plateau, so the battery fills most of the body below it
-    const [chipName, chipLine = ''] = (phone.specs?.processor?.chip ?? 'A19 Pro').split(' ');
-    const mah = phone.specs?.batteryMah ?? 3998;
-    const board = pcb(0.04, 0.74, 0.6, 0.975, 47);
-    const soc = R(0.12, 0.8, 0.38, 0.93);
-    box(soc, 0.7 * MM, M.chip, board.top, 0.2 * MM);
-    decal(soc, textDecal(soc.w / MM, soc.h / MM, (c, Wp, Hp) => {
-      c.fillStyle = '#E4E4E1';
-      c.font = `600 ${Wp * 0.2}px system-ui, sans-serif`;
-      c.fillText(chipName, Wp * 0.16, Hp * 0.45);
-      c.font = `500 ${Wp * 0.14}px system-ui, sans-serif`;
-      c.fillText(chipLine.toUpperCase(), Wp * 0.18, Hp * 0.64);
-      finePrint(c, Wp * 0.16, Hp * 0.76, Wp * 0.66, 2, Hp * 0.06, 'rgba(210,210,206,0.45)', rng(5));
-    }), board.top + 0.7 * MM);
-    shield(0.4, 0.78, 0.58, 0.95, 0.45 * MM, { holes: 0, seed: 48, dark: true });
-    for (let i = 0; i < 3; i++) connector(0.08 + i * 0.16, 0.75, 0.18 + i * 0.16, 0.775, board.top);
-    screw(0.07, 0.95, board.top); screw(0.56, 0.95, board.top); screw(0.07, 0.77, board.top);
-
-    // the three 48 MP cameras sit behind the board's right end (top left when seen from the back)
-    const cams = shield(0.6, 0.72, 0.97, 0.975, 0.4 * MM, { holes: 0, seed: 49, z: Z0 + 0.4 * MM });
-    camera(0.7, 0.92, 8.5, Z0 + Math.min(room, 2.6 * MM));
-    camera(0.7, 0.79, 8.5, Z0 + Math.min(room, 2.6 * MM));
-    camera(0.88, 0.855, 8.5, Z0 + Math.min(room, 2.6 * MM));
-    screw(0.95, 0.74, cams.top, true);
-    // front camera and Face ID along the top edge, in the island's place
-    camera(0.5, 0.955, 3.5, Z0 + 1.8 * MM);
-    flex([[0.3, 0.74, 1.4], [0.32, 0.7, 1.6], [0.36, 0.69, 1.4]], 4, M.flexBlack);
-    connector(0.32, 0.665, 0.42, 0.69, Z0 + 0.8 * MM);
-
-    // battery: one big rectangular pack below the board
-    const br = partRect('battery') ?? R(0.06, 0.15, 0.94, 0.66);
-    makeBattery(br, (c, Wp, Hp) => {
-      c.fillStyle = '#131416'; c.fillRect(0, 0, Wp, Hp);
-      const u = Wp / 100;
-      c.fillStyle = '#DCDCD9';
-      c.font = `500 ${3.2 * u}px system-ui, sans-serif`;
-      c.fillText('Rechargeable Li-ion Battery', 9 * u, Hp * 0.8);
-      c.fillText(`${mah} mAh`, 9 * u, Hp * 0.8 + 4.5 * u);
-      finePrint(c, 9 * u, Hp * 0.8 + 8 * u, 82 * u, 4, 3.6 * u, 'rgba(220,220,216,0.32)', rng(51));
-    }, (b, t) => {
-      const logo = logoMesh('apple', 6 * MM, new THREE.MeshStandardMaterial({ color: '#DCDCD9', roughness: 0.5 }));
-      logo.scale.x *= -1; // read from the front, not from behind
-      logo.position.set(-br.w * 0.32, br.h * 0.18, t / 2 + 0.06 * MM);
-      b.add(logo);
-      for (const sx of [-0.28, 0.28]) {
-        const tab = new THREE.Mesh(new THREE.PlaneGeometry(br.w * 0.16, 4 * MM), M.flexBlack);
-        tab.position.set(sx * br.w, -br.h / 2 - 1.4 * MM, -t / 2 + 0.1 * MM);
-        b.add(tab);
-      }
-    });
-
-    // bottom: Taptic Engine left, loudspeaker right, USB-C between them
-    const tap = R(0.06, 0.03, 0.36, 0.12);
-    box(tap, 2.0 * MM, M.plastic, Z0, 0.5 * MM);
-    decal(tap, textDecal(tap.w / MM, tap.h / MM, (c, Wp, Hp) => {
-      c.fillStyle = '#E8E8E4';
-      c.font = `700 ${Hp * 0.24}px system-ui, sans-serif`;
-      c.fillText('TAPTIC', Wp * 0.2, Hp * 0.46);
-      c.fillText('ENGINE', Wp * 0.2, Hp * 0.76);
-    }), Z0 + 2.0 * MM);
-    box(R(0.4, 0.015, 0.6, 0.07), 1.4 * MM, M.shield, Z0, 0.4 * MM);
-    const spk = R(0.64, 0.02, 0.95, 0.12);
-    box(spk, 2.1 * MM, M.shieldDark, Z0, 0.5 * MM);
-    decal(R(0.67, 0.035, 0.92, 0.105), grilleTexture(0.25 * IW / MM, 0.07 * IH / MM), Z0 + 2.1 * MM, { transparent: false, rough: 0.8 });
-    flex([[0.38, 0.12, 1.0], [0.5, 0.14, 1.0], [0.64, 0.12, 1.0]], 2.5, M.flexBlack);
-    screw(0.66, 0.11, Z0 + 2.1 * MM, true); screw(0.93, 0.11, Z0 + 2.1 * MM, true);
-
-  } else if (layout === 'iphone6p' || layout === 'iphone7p') {
-    // --- iPhone 6 Plus / 7 Plus, display off (viewed from the front) ---
-    // logic board down the right edge, big battery on the left, Lightning + speaker at the bottom
-    const is7 = layout === 'iphone7p';
-    const chip = phone.specs?.processor?.chip ?? 'A8';
-    // these phones have a bare aluminium rear case inside
-    const alu = new THREE.Mesh(slab(inA * 2, inB * 2, inR, 0.12 * MM), M.chassis);
-    alu.position.z = Z0 - 0.04 * MM;
-    add(alu);
-    const mah = phone.specs?.batteryMah ?? 2915;
-    const board = pcb(0.69, 0.28, 0.965, 0.975, is7 ? 71 : 61);
-    const soc = shield(0.71, 0.58, 0.95, 0.76, 0.45 * MM, { holes: 0, seed: is7 ? 72 : 62, mark: chip.toUpperCase() });
-    shield(0.71, 0.4, 0.95, 0.54, 0.4 * MM, { holes: 0, seed: is7 ? 73 : 63, dark: true });
-    shield(0.71, 0.3, 0.95, 0.37, 0.35 * MM, { holes: 0, seed: is7 ? 74 : 64 });
-    for (let i = 0; i < 3; i++) connector(0.72, 0.79 + i * 0.035, 0.83, 0.81 + i * 0.035, board.top);
-    screw(0.71, 0.96, board.top, true); screw(0.94, 0.96, board.top, true); screw(0.71, 0.29, board.top, true);
-    // rear camera(s) at the top right, front camera and earpiece bracket top centre
-    camera(0.86, 0.915, is7 ? 11 : 8, Z0 + Math.min(room, 2.5 * MM), { lenses: is7 ? 2 : 1 });
-    const bracket = shield(0.3, 0.9, 0.62, 0.97, 0.4 * MM, { holes: 3, seed: 65, z: Z0 + 1.1 * MM });
-    camera(0.4, 0.935, 4, Z0 + 1.6 * MM);
-    // battery with pull-tab adhesive
-    const br = partRect('battery') ?? R(0.06, 0.14, 0.66, 0.86);
-    makeBattery(br, (c, Wp, Hp) => {
-      c.fillStyle = '#16171A'; c.fillRect(0, 0, Wp, Hp);
-      const u = Wp / 100;
-      c.fillStyle = '#DCDCD9';
-      c.font = `500 ${4.2 * u}px system-ui, sans-serif`;
-      c.fillText('Li-ion Battery', 10 * u, Hp * 0.62);
-      c.fillText(`${mah} mAh · 3.8 V`, 10 * u, Hp * 0.62 + 6 * u);
-      finePrint(c, 10 * u, Hp * 0.62 + 11 * u, 80 * u, 6, 4.4 * u, 'rgba(220,220,216,0.3)', rng(is7 ? 77 : 67));
-    }, (b, t) => {
-      for (const sx of [-0.25, 0.25]) {
-        const tab = new THREE.Mesh(new THREE.PlaneGeometry(br.w * 0.16, 5 * MM), M.flexBlack);
-        tab.position.set(sx * br.w, -br.h / 2 - 1.8 * MM, -t / 2 + 0.1 * MM);
-        b.add(tab);
-      }
-    });
-    // battery connector flex over to the board
-    flex([[0.62, 0.8, 2.2], [0.68, 0.78, 1.8], [0.74, 0.7, 1.2]], 3, M.flexBlack);
-    // bottom: Lightning port, loudspeaker, and on the 7 Plus a Taptic Engine
-    box(R(0.36, 0.012, 0.64, 0.075), 1.4 * MM, M.shield, Z0, 0.4 * MM);
-    const spk = R(0.68, 0.015, 0.965, 0.12);
-    box(spk, 2.0 * MM, M.shieldDark, Z0, 0.5 * MM);
-    decal(R(0.72, 0.03, 0.93, 0.1), grilleTexture(0.21 * IW / MM, 0.07 * IH / MM), Z0 + 2.0 * MM, { transparent: false, rough: 0.8 });
-    if (is7) {
-      const tap = R(0.06, 0.02, 0.3, 0.1);
-      box(tap, 2.0 * MM, M.plastic, Z0, 0.5 * MM);
-      decal(tap, textDecal(tap.w / MM, tap.h / MM, (c, Wp, Hp) => {
-        c.fillStyle = '#E8E8E4'; c.font = `700 ${Hp * 0.26}px system-ui, sans-serif`;
-        c.fillText('TAPTIC', Wp * 0.18, Hp * 0.46); c.fillText('ENGINE', Wp * 0.18, Hp * 0.78);
-      }), Z0 + 2.0 * MM);
-    } else {
-      // vibration motor, top left
-      const vib = R(0.06, 0.88, 0.22, 0.95);
-      box(vib, 2.0 * MM, M.shieldDark, Z0, 0.6 * MM);
-    }
-    flex([[0.34, 0.06, 1.2], [0.5, 0.11, 1.2], [0.7, 0.14, 1.4]], 2.5, M.flexOrange);
-    screw(0.7, 0.11, Z0 + 2.0 * MM, true); screw(0.94, 0.11, Z0 + 2.0 * MM, true);
-
-    void bracket;
-  }
-
-
-  // shared bits for the removable-battery phones
-  const bay = (u0, v0, u1, v1, wall = 1.8) => {
-    const t = Math.min(room, 3 * MM), w = 0.012;
-    for (const e of [R(u0 - w, v0 - w, u1 + w, v0), R(u0 - w, v1, u1 + w, v1 + w), R(u0 - w, v0, u0, v1), R(u1, v0, u1 + w, v1)]) box(e, t, M.plastic, Z0, 0.2 * MM);
-    void wall;
+  const bay = (u0, v0, u1, v1) => {
+    const w = 0.012;
+    for (const e of [R(u0 - w, v0 - w, u1 + w, v0), R(u0 - w, v1, u1 + w, v1 + w), R(u0 - w, v0, u0, v1), R(u1, v0, u1 + w, v1)]) box(e, 3, M.plastic, 0, 0.2);
   };
   const simHolder = (u0, v0, u1, v1, label) => {
     const r = R(u0, v0, u1, v1);
-    box(r, 0.7 * MM, M.shield, Z0, 0.2 * MM);
-    const tex = textDecal(r.w / MM, r.h / MM, (c, Wp, Hp) => {
-      c.fillStyle = 'rgba(0,0,0,0)'; c.clearRect(0, 0, Wp, Hp);
+    print(r, box(r, 0.7, M.shield, 0, 0.2), (c, w, h) => {
       c.fillStyle = '#C9A04C';
-      for (let i = 0; i < 6; i++) c.fillRect(Wp * (0.2 + (i % 3) * 0.22), Hp * (0.25 + Math.floor(i / 3) * 0.3), Wp * 0.13, Hp * 0.18);
-      if (label) { c.fillStyle = 'rgba(30,30,32,0.8)'; c.font = `700 ${Hp * 0.16}px system-ui`; c.fillText(label, Wp * 0.06, Hp * 0.93); }
-      c.strokeStyle = 'rgba(40,40,44,0.5)'; c.lineWidth = 3; c.strokeRect(3, 3, Wp - 6, Hp - 6);
+      for (let i = 0; i < 6; i++) c.fillRect(w * (0.2 + (i % 3) * 0.22), h * (0.25 + Math.floor(i / 3) * 0.3), w * 0.13, h * 0.18);
+      c.fillStyle = 'rgba(30,30,32,0.8)';
+      write(c, label, w * 0.06, h * 0.93, h * 0.16, 700);
+      c.strokeStyle = 'rgba(40,40,44,0.5)'; c.lineWidth = 3; c.strokeRect(3, 3, w - 6, h - 6);
     });
-    decal(r, tex, Z0 + 0.7 * MM);
-    return r;
   };
   const cardSlot = (u0, v0, u1, v1) => {
     const r = R(u0, v0, u1, v1);
-    box(r, 0.6 * MM, M.shieldDark, Z0, 0.15 * MM);
-    const mouth = new THREE.Mesh(new THREE.PlaneGeometry(r.w * 0.8, 0.5 * MM), M.coax);
-    mouth.position.set(r.x, r.y - r.h / 2 + 0.6 * MM, Z0 + 0.62 * MM);
-    g.add(mouth);
-    return r;
+    box(r, 0.6, M.shieldDark, 0, 0.15);
+    place(new THREE.PlaneGeometry(r.w * 0.8, 0.5 * MM), M.coax, r.x, r.y - r.h / 2 + 0.6 * MM, up(0.62));
   };
-  const contacts = (u, v, n = 4) => {
-    for (let i = 0; i < n; i++) {
-      const p = P(u, v);
-      const c = new THREE.Mesh(new THREE.BoxGeometry(1.2 * MM, 2.2 * MM, 0.6 * MM), M.gold);
-      c.position.set(p.x + (i - (n - 1) / 2) * 2.4 * MM, p.y, Z0 + 0.3 * MM);
-      add(c);
-    }
+  const contacts = (u, v, n) => {
+    const { x, y } = P(u, v);
+    for (let i = 0; i < n; i++) solid(new THREE.BoxGeometry(1.2 * MM, 2.2 * MM, 0.6 * MM), M.gold, x + (i - (n - 1) / 2) * 2.4 * MM, y, up(0.3));
   };
   const flashLed = (u, v) => {
-    const p = P(u, v);
-    const f = new THREE.Mesh(new THREE.BoxGeometry(2.2 * MM, 2.2 * MM, 0.8 * MM), mats.flash);
-    f.position.set(p.x, p.y, Z0 + 1.6 * MM);
-    add(f);
-  };
-  const batteryLabel = ({ code, lines, logo, bg = '#131416', ink = '#E4E4E1', band = null }) => (c, Wp, Hp) => {
-    c.fillStyle = bg; c.fillRect(0, 0, Wp, Hp);
-    const u = Wp / 100;
-    if (band) { c.fillStyle = band; c.fillRect(0, Hp * 0.1, Wp, Hp * 0.08); }
-    c.fillStyle = ink;
-    if (logo) { c.font = `800 ${7 * u}px system-ui, sans-serif`; c.fillText(logo, 8 * u, Hp * 0.3); }
-    c.font = `800 ${11 * u}px system-ui, sans-serif`; c.fillText(code, 8 * u, Hp * 0.3 + 14 * u);
-    c.font = `500 ${4.6 * u}px system-ui, sans-serif`;
-    lines.forEach((l, i) => c.fillText(l, 8 * u, Hp * 0.3 + 23 * u + i * 6.5 * u));
-    finePrint(c, 8 * u, Hp * 0.3 + 26 * u + lines.length * 6.5 * u, 84 * u, 6, 4.4 * u, 'rgba(220,220,216,0.3)', rng(code.length * 13));
-  };
-  const motoMark = (b, t, x, y, size, color = '#9A9DA3') => {
-    const logo = logoMesh('motorola', size, new THREE.MeshStandardMaterial({ color, roughness: 0.5 }));
-    logo.scale.x *= -1;
-    logo.position.set(x, y, t / 2 + 0.06 * MM);
-    b.add(logo);
+    const { x, y } = P(u, v);
+    solid(new THREE.BoxGeometry(2.2 * MM, 2.2 * MM, 0.8 * MM), mats.flash, x, y, up(1.6));
   };
 
-  if (layout === 'slvr') {
-    // --- Motorola SLVR L7e, battery door off ---
-    box(R(0.03, 0.8, 0.97, 0.99), Math.min(room, 2.2 * MM), M.plastic, Z0, 0.4 * MM);
-    camera(0.5, 0.89, 8, Z0 + Math.min(room, 2.6 * MM));
-    decal(R(0.12, 0.82, 0.3, 0.96), grilleTexture(0.18 * IW / MM, 0.14 * IH / MM), Z0 + Math.min(room, 2.2 * MM), { transparent: false, rough: 0.8 });
-    screw(0.85, 0.95, Z0 + 2.2 * MM); screw(0.85, 0.84, Z0 + 2.2 * MM);
-    bay(0.07, 0.17, 0.93, 0.78);
-    contacts(0.5, 0.765, 4);
-    const sim = simHolder(0.22, 0.5, 0.78, 0.68, 'SIM');
-    const sd = cardSlot(0.3, 0.3, 0.7, 0.42);
-    box(R(0.03, 0.01, 0.97, 0.15), Math.min(room, 2.2 * MM), M.plastic, Z0, 0.4 * MM);
-    screw(0.12, 0.08, Z0 + 2.2 * MM); screw(0.88, 0.08, Z0 + 2.2 * MM);
-    const br = partRect('battery') ?? R(0.08, 0.2, 0.92, 0.75);
-    makeBattery(br, batteryLabel({ code: 'BK60', lines: ['Li-ion · 3.7 V', '880 mAh'], bg: '#2A2C30', band: '#8E9298' }), (b, t) => motoMark(b, t, br.w * 0.28, br.h * 0.3, 5 * MM));
-    void sim;
-  } else if (layout === 'karbonn') {
-    // --- Karbonn A7, back cover off ---
-    box(R(0.03, 0.8, 0.97, 0.99), Math.min(room, 2.4 * MM), M.plastic, Z0, 0.4 * MM);
-    camera(0.5, 0.9, 9, Z0 + Math.min(room, 2.8 * MM));
-    flashLed(0.68, 0.915); flashLed(0.68, 0.875);
-    screw(0.08, 0.96, Z0 + 2.4 * MM); screw(0.92, 0.96, Z0 + 2.4 * MM); screw(0.08, 0.83, Z0 + 2.4 * MM); screw(0.92, 0.83, Z0 + 2.4 * MM);
-    bay(0.06, 0.13, 0.94, 0.79);
-    contacts(0.82, 0.77, 3);
-    simHolder(0.1, 0.45, 0.47, 0.68, 'SIM 1');
-    simHolder(0.53, 0.45, 0.9, 0.68, 'SIM 2');
-    const sd = cardSlot(0.1, 0.24, 0.45, 0.36);
-    box(R(0.03, 0.01, 0.97, 0.11), Math.min(room, 2.4 * MM), M.plastic, Z0, 0.4 * MM);
-    decal(R(0.35, 0.03, 0.65, 0.09), grilleTexture(0.3 * IW / MM, 0.06 * IH / MM), Z0 + Math.min(room, 2.4 * MM), { transparent: false, rough: 0.8 });
-    screw(0.1, 0.06, Z0 + 2.4 * MM); screw(0.9, 0.06, Z0 + 2.4 * MM);
-    const br = partRect('battery') ?? R(0.07, 0.2, 0.93, 0.75);
-    makeBattery(br, batteryLabel({ code: 'Li-ion', lines: ['Rechargeable battery · 3.7 V', '1420 mAh'], logo: 'KARBONN', bg: '#EDEBE6', ink: '#2A2A2C', band: '#1F5FA8' }));
-  } else if (layout === 'motoe') {
-    // --- Moto E (1st gen), back shell off: inner housing over the board, battery below ---
-    const top = R(0.03, 0.66, 0.97, 0.985);
-    box(top, Math.min(room, 1.8 * MM), M.plastic, Z0, 0.5 * MM);
-    const housingTop = Z0 + Math.min(room, 1.8 * MM);
-    camera(0.5, 0.9, 8.5, housingTop + 0.5 * MM);
-    // window in the housing shows a shield can
-    const can = shield(0.6, 0.8, 0.9, 0.92, 0.3 * MM, { holes: 4, seed: 51, z: housingTop - 0.1 * MM });
-    // micro-SIM and microSD slots, side by side
-    const simR = R(0.55, 0.69, 0.9, 0.78);
-    box(simR, 0.6 * MM, M.shieldDark, housingTop, 0.15 * MM);
-    decal(R(0.07, 0.8, 0.36, 0.93), barcodeTexture(0.29 * IW / MM, 0.13 * IH / MM, 52, ['XT1022', 'MOTO E']), housingTop + 0.01 * MM, { transparent: false, rough: 0.8 });
-    // lift the microSD slot above the housing surface
-    const sdBox = R(0.1, 0.69, 0.4, 0.78); box(sdBox, 0.6 * MM, M.shieldDark, housingTop, 0.15 * MM);
-    for (const [u, v] of [[0.06, 0.7], [0.94, 0.7], [0.06, 0.96], [0.94, 0.96], [0.5, 0.68]]) screw(u, v, housingTop);
-    contacts(0.2, 0.975, 3); contacts(0.8, 0.975, 2);
-    const br = partRect('battery') ?? R(0.07, 0.08, 0.93, 0.63);
-    makeBattery(br, batteryLabel({ code: 'Li-ion', lines: ['3.8 V · 1980 mAh · 7.5 Wh', 'Non-removable'] }), (b, t) => motoMark(b, t, br.w * 0.28, br.h * 0.3, 6 * MM));
-    box(R(0.03, 0.012, 0.97, 0.06), Math.min(room, 1.8 * MM), M.plastic, Z0, 0.4 * MM);
-  }
+  // a bare aluminium rear case under everything (6 Plus, 7 Plus)
+  const bareCase = () => solid(slab(inA * 2, inB * 2, inR, 0.12 * MM), M.chassis, 0, 0, up(-0.04));
 
+  return { R, place, up, box, sticker, screws, shield, pcb, connector, flex, coax, camera, battery, chip, taptic, loudspeaker, bay, simHolder, cardSlot, contacts, flashLed, bareCase };
+}
+
+// ---------- layouts, one per look.backLayout; each returns the battery ----------
+
+/** Redmi Note 3, back cover off (viewed from behind). */
+function redmi({ R, box, sticker, screws, shield, pcb, connector, flex, coax, camera, battery }) {
+  // top: black plastic antenna cover over the board
+  const cover = box(R(0.03, 0.935, 0.97, 0.99), 2.2, M.plastic, 0, 0.4);
+  screws(cover, [[0.08, 0.962], [0.92, 0.962]]);
+  // main board fills the top third, the rear camera module pokes through
+  pcb(0.03, 0.62, 0.97, 0.935, 11);
+  camera(0.445, 0.885, 9.5, 2.6);
+  shield(0.05, 0.69, 0.25, 0.8, 0.5, { holes: 6, seed: 4 });
+  const soc = shield(0.53, 0.64, 0.77, 0.86, 0.55, { seed: 5 });
+  shield(0.56, 0.865, 0.84, 0.925, 0.5, { holes: 3, seed: 6 });
+  shield(0.79, 0.7, 0.94, 0.8, 0.5, { holes: 4, seed: 7 });
+  shield(0.42, 0.635, 0.52, 0.71, 0.45, { holes: 2, seed: 8 });
+  // serial sticker on the big can
+  sticker([0.57, 0.7, 0.75, 0.77], soc + 0.01, barcodeTexture(9, ['SN 1234 5678 90', 'IMEI 86 000000 000000']));
+  // board-to-board connectors with orange flex
+  connector(0.26, 0.64, 0.4, 0.675);
+  connector(0.8, 0.64, 0.93, 0.675);
+  flex([[0.33, 0.655, 1.9], [0.33, 0.61, 1.6], [0.27, 0.58, 3.1]], 4, M.flexOrange);
+  flex([[0.86, 0.655, 1.9], [0.93, 0.6, 1.2], [0.94, 0.3, 0.6]], 3, M.flexOrange);
+  // fingerprint sensor flex (black) snaking up from the cover
+  flex([[0.1, 0.66, 1.8], [0.2, 0.64, 1.9], [0.24, 0.6, 2.4]], 2.4, M.flexBlack);
+  // antenna coax down the right edge to the sub-board
+  coax([[0.95, 0.66, 1.5], [0.955, 0.4, 1.0], [0.95, 0.12, 1.2]]);
+  screws(BOARD, [[0.08, 0.64], [0.94, 0.9], [0.5, 0.92]], M.screwLight);
+  // bottom speaker / antenna enclosure
+  const speaker = box(R(0.03, 0.012, 0.97, 0.095), 2.2, M.plastic, 0, 0.5);
+  sticker([0.34, 0.03, 0.66, 0.08], speaker, grilleTexture);
+  screws(speaker, [[0.07, 0.05], [0.93, 0.05]]);
+  box(R(0.8, 0.035, 0.86, 0.07), 0.3, M.gold, speaker, 0.1); // spring contacts
+  return battery(redmiBatteryLabel);
+}
+
+/** iPhone 13 mini / 13 / 11, display off (viewed from the front). */
+function iphone13({ R, place, up, box, screws, shield, pcb, connector, flex, camera, battery, chip, taptic, loudspeaker }, { specs }) {
+  // logic board runs down the left side, the chip's package exposed
+  pcb(0.035, 0.3, 0.32, 0.975, 31);
+  chip(R(0.07, 0.53, 0.29, 0.69), { x: 0.2, size2: 0.09, y2: 0.6, printW: 0.6, seed: 3 });
+  shield(0.06, 0.72, 0.3, 0.8, 0.45, { seed: 32, mat: M.shieldDark });
+  shield(0.06, 0.34, 0.3, 0.48, 0.45, { seed: 33 });
+  for (const v of [0.83, 0.88]) for (const u of [0.08, 0.2]) connector(u, v, u + 0.1, v + 0.035);
+  connector(0.2, 0.49, 0.3, 0.52);
+  screws(BOARD, [[0.07, 0.95], [0.28, 0.95], [0.07, 0.31]]);
+
+  // top: TrueDepth / front camera modules and the big rear-camera bracket
+  camera(0.3, 0.955, 6, 2.1);
+  camera(0.55, 0.965, 7, 2.1, 2);
+  const bracket = shield(0.44, 0.785, 0.9, 0.94, 0.5, { seed: 34, z: 1.5 });
+  screws(bracket, [[0.8, 0.9], [0.8, 0.83]], M.screwLight);
+  shield(0.2, 0.885, 0.38, 0.935, 0.4, { seed: 35, mat: M.shieldDark, z: 1.2 });
+  // flex cables linking board to battery connector and cameras
+  flex([[0.3, 0.81, 1.5], [0.4, 0.78, 1.6], [0.42, 0.765, 1.4]], 3, M.flexBlack);
+  flex([[0.3, 0.87, 1.5], [0.45, 0.86, 2.0]], 2.5, M.flexBlack);
+  connector(0.36, 0.73, 0.45, 0.76);
+
+  // SIM reader
+  const sim = R(0.05, 0.17, 0.32, 0.29);
+  box(sim, 0.9, M.shield, 0, 0.3);
+  for (const x of [-0.2, 0.2]) for (const y of [-2.4, 0, 2.4]) place(new THREE.PlaneGeometry(2.2 * MM, 1.4 * MM), M.gold, sim.x + x * sim.w, sim.y + y * MM, up(0.92));
+  // bottom: Taptic Engine left, loudspeaker right, Lightning port between them
+  taptic(R(0.09, 0.055, 0.36, 0.14));
+  loudspeaker(R(0.66, 0.015, 0.97, 0.14), 2.1, [0.7, 0.03, 0.93, 0.12], [[0.7, 0.13], [0.94, 0.13]]);
+  box(R(0.38, 0.012, 0.64, 0.06), 1.3, M.shield, 0, 0.4);
+  flex([[0.38, 0.1, 1.0], [0.5, 0.14, 1.0], [0.64, 0.12, 1.0]], 2.5, M.flexBlack);
+
+  // the L-shaped pack is approximated as a rectangle
+  const lines = ['Rechargeable Li-ion Battery', `${specs.batteryMah} mAh`];
+  return battery(iphoneBatteryLabel({ lines, x: 10, y: 0.74, size: 3.6, step: 5, printGap: 4, printRows: 5, printStep: 4, seed: 41 }),
+    { mark: { name: 'apple', x: -0.3, y: -0.12, size: 5.5, color: '#DCDCD9' }, tabs: { x: 0.25, w: 0.18, len: 4, drop: 1.4 } });
+}
+
+/** iPhone 17 Pro, display off (viewed from the front): board under the camera plateau, battery filling the rest. */
+function iphone17pro({ R, box, screws, shield, pcb, connector, flex, camera, battery, chip, taptic, loudspeaker }, { specs }) {
+  pcb(0.04, 0.74, 0.6, 0.975, 47);
+  chip(R(0.12, 0.8, 0.38, 0.93), { x: 0.16, size2: 0.14, y2: 0.64, printW: 0.66, seed: 5 });
+  shield(0.4, 0.78, 0.58, 0.95, 0.45, { seed: 48, mat: M.shieldDark });
+  for (const u of [0.08, 0.24, 0.4]) connector(u, 0.75, u + 0.1, 0.775);
+  screws(BOARD, [[0.07, 0.95], [0.56, 0.95], [0.07, 0.77]]);
+
+  // the three 48 MP cameras sit behind the board's right end (top left when seen from the back)
+  const cams = shield(0.6, 0.72, 0.97, 0.975, 0.4, { seed: 49, z: 0.4 });
+  for (const [u, v] of [[0.7, 0.92], [0.7, 0.79], [0.88, 0.855]]) camera(u, v, 8.5, 2.6);
+  screws(cams, [[0.95, 0.74]], M.screwLight);
+  // front camera and Face ID along the top edge, in the island's place
+  camera(0.5, 0.955, 3.5, 1.8);
+  flex([[0.3, 0.74, 1.4], [0.32, 0.7, 1.6], [0.36, 0.69, 1.4]], 4, M.flexBlack);
+  connector(0.32, 0.665, 0.42, 0.69);
+
+  // bottom: Taptic Engine left, loudspeaker right, USB-C between them
+  taptic(R(0.06, 0.03, 0.36, 0.12));
+  box(R(0.4, 0.015, 0.6, 0.07), 1.4, M.shield, 0, 0.4);
+  loudspeaker(R(0.64, 0.02, 0.95, 0.12), 2.1, [0.67, 0.035, 0.92, 0.105], [[0.66, 0.11], [0.93, 0.11]]);
+  flex([[0.38, 0.12, 1.0], [0.5, 0.14, 1.0], [0.64, 0.12, 1.0]], 2.5, M.flexBlack);
+
+  const lines = ['Rechargeable Li-ion Battery', `${specs.batteryMah} mAh`];
+  return battery(iphoneBatteryLabel({ lines, x: 9, y: 0.8, size: 3.2, step: 4.5, printGap: 3.5, printRows: 4, printStep: 3.6, seed: 51 }),
+    { mark: { name: 'apple', x: -0.32, y: 0.18, size: 6, color: '#DCDCD9' }, tabs: { x: 0.28, w: 0.16, len: 4, drop: 1.4 } });
+}
+
+/**
+ * iPhone 6 Plus / 7 Plus, display off (viewed from the front): logic board down the right edge,
+ * big battery on the left, Lightning + speaker at the bottom.
+ */
+function iphonePlus({ R, bareCase, box, screws, shield, pcb, connector, flex, camera, battery, taptic, loudspeaker }, { specs, look }) {
+  const is7 = look.backLayout === 'iphone7p';
+  const seed = is7 ? 70 : 60;
+  bareCase();
+  pcb(0.69, 0.28, 0.965, 0.975, seed + 1);
+  shield(0.71, 0.58, 0.95, 0.76, 0.45, { seed: seed + 2, mark: specs.processor.chip.toUpperCase() });
+  shield(0.71, 0.4, 0.95, 0.54, 0.4, { seed: seed + 3, mat: M.shieldDark });
+  shield(0.71, 0.3, 0.95, 0.37, 0.35, { seed: seed + 4 });
+  for (const v of [0.79, 0.825, 0.86]) connector(0.72, v, 0.83, v + 0.02);
+  screws(BOARD, [[0.71, 0.96], [0.94, 0.96], [0.71, 0.29]], M.screwLight);
+  // rear camera(s) at the top right, front camera and earpiece bracket top centre
+  camera(0.86, 0.915, is7 ? 11 : 8, 2.5, is7 ? 2 : 1);
+  shield(0.3, 0.9, 0.62, 0.97, 0.4, { holes: 3, seed: 65, z: 1.1 });
+  camera(0.4, 0.935, 4, 1.6);
+  // battery connector flex over to the board
+  flex([[0.62, 0.8, 2.2], [0.68, 0.78, 1.8], [0.74, 0.7, 1.2]], 3, M.flexBlack);
+  // bottom: Lightning port, loudspeaker, and on the 7 Plus a Taptic Engine
+  box(R(0.36, 0.012, 0.64, 0.075), 1.4, M.shield, 0, 0.4);
+  loudspeaker(R(0.68, 0.015, 0.965, 0.12), 2.0, [0.72, 0.03, 0.93, 0.1], [[0.7, 0.11], [0.94, 0.11]]);
+  if (is7) taptic(R(0.06, 0.02, 0.3, 0.1), { size: 0.26, x: 0.18, y2: 0.78 });
+  else box(R(0.06, 0.88, 0.22, 0.95), 2.0, M.shieldDark, 0, 0.6); // vibration motor, top left
+  flex([[0.34, 0.06, 1.2], [0.5, 0.11, 1.2], [0.7, 0.14, 1.4]], 2.5, M.flexOrange);
+
+  return battery(iphoneBatteryLabel({
+    lines: ['Li-ion Battery', `${specs.batteryMah} mAh · 3.8 V`],
+    x: 10, y: 0.62, size: 4.2, step: 6, printGap: 5, printRows: 6, printStep: 4.4, seed: seed + 7,
+    bg: '#16171A', print: 'rgba(220,220,216,0.3)',
+  }), { tabs: { x: 0.25, w: 0.16, len: 5, drop: 1.8 } });
+}
+
+/** Motorola SLVR L7e, battery door off. */
+function slvr({ R, box, sticker, screws, camera, battery, bay, contacts, simHolder, cardSlot }) {
+  const top = box(R(0.03, 0.8, 0.97, 0.99), 2.2, M.plastic, 0, 0.4);
+  camera(0.5, 0.89, 8, 2.6);
+  sticker([0.12, 0.82, 0.3, 0.96], top, grilleTexture);
+  const bottom = box(R(0.03, 0.01, 0.97, 0.15), 2.2, M.plastic, 0, 0.4);
+  screws(top, [[0.85, 0.95], [0.85, 0.84]]);
+  screws(bottom, [[0.12, 0.08], [0.88, 0.08]]);
+  bay(0.07, 0.17, 0.93, 0.78);
+  contacts(0.5, 0.765, 4);
+  simHolder(0.22, 0.5, 0.78, 0.68, 'SIM');
+  cardSlot(0.3, 0.3, 0.7, 0.42);
+  return battery(packLabel({ code: 'BK60', lines: ['Li-ion · 3.7 V', '880 mAh'], bg: '#2A2C30', band: '#8E9298' }),
+    { mark: { name: 'motorola', x: 0.28, y: 0.3, size: 5, color: '#9A9DA3' } });
+}
+
+/** Karbonn A7, back cover off. */
+function karbonn({ R, box, sticker, screws, camera, battery, flashLed, bay, contacts, simHolder, cardSlot }) {
+  const top = box(R(0.03, 0.8, 0.97, 0.99), 2.4, M.plastic, 0, 0.4);
+  camera(0.5, 0.9, 9, 2.8);
+  flashLed(0.68, 0.915); flashLed(0.68, 0.875);
+  const bottom = box(R(0.03, 0.01, 0.97, 0.11), 2.4, M.plastic, 0, 0.4);
+  sticker([0.35, 0.03, 0.65, 0.09], bottom, grilleTexture);
+  screws(top, [[0.08, 0.96], [0.92, 0.96], [0.08, 0.83], [0.92, 0.83]]);
+  screws(bottom, [[0.1, 0.06], [0.9, 0.06]]);
+  bay(0.06, 0.13, 0.94, 0.79);
+  contacts(0.82, 0.77, 3);
+  simHolder(0.1, 0.45, 0.47, 0.68, 'SIM 1');
+  simHolder(0.53, 0.45, 0.9, 0.68, 'SIM 2');
+  cardSlot(0.1, 0.24, 0.45, 0.36);
+  return battery(packLabel({ code: 'Li-ion', lines: ['Rechargeable battery · 3.7 V', '1420 mAh'], logo: 'KARBONN', bg: '#EDEBE6', ink: '#2A2A2C', band: '#1F5FA8' }));
+}
+
+/** Moto E (1st gen), back shell off: inner housing over the board, battery below. */
+function motoe({ R, box, sticker, screws, shield, camera, battery, contacts }) {
+  const housing = box(R(0.03, 0.66, 0.97, 0.985), 1.8, M.plastic, 0, 0.5);
+  camera(0.5, 0.9, 8.5, housing + 0.5);
+  // window in the housing shows a shield can
+  shield(0.6, 0.8, 0.9, 0.92, 0.3, { holes: 4, seed: 51, z: housing - 0.1 });
+  // micro-SIM and microSD slots, side by side on the housing
+  box(R(0.55, 0.69, 0.9, 0.78), 0.6, M.shieldDark, housing, 0.15);
+  box(R(0.1, 0.69, 0.4, 0.78), 0.6, M.shieldDark, housing, 0.15);
+  sticker([0.07, 0.8, 0.36, 0.93], housing + 0.01, barcodeTexture(52, ['XT1022', 'MOTO E']));
+  screws(housing, [[0.06, 0.7], [0.94, 0.7], [0.06, 0.96], [0.94, 0.96], [0.5, 0.68]]);
+  contacts(0.2, 0.975, 3); contacts(0.8, 0.975, 2);
+  box(R(0.03, 0.012, 0.97, 0.06), 1.8, M.plastic, 0, 0.4);
+  return battery(packLabel({ code: 'Li-ion', lines: ['3.8 V · 1980 mAh · 7.5 Wh', 'Non-removable'] }),
+    { mark: { name: 'motorola', x: 0.28, y: 0.3, size: 6, color: '#9A9DA3' } });
+}
+
+const LAYOUTS = { redmi, iphone13, iphone11: iphone13, iphone17pro, iphone6p: iphonePlus, iphone7p: iphonePlus, slvr, karbonn, motoe };
+
+/** The inside of `phone` (W × H × D metres), seen from the side it opens on: 1 = front, -1 = back. */
+export function buildDetailedInterior(phone, W, H, D, side, cornerR, outline = null) {
+  const root = new THREE.Group();
+  const plate = new THREE.Mesh(slab(W - 2.4 * MM, H - 2.4 * MM, Math.max(cornerR - 1.2 * MM, 1 * MM), 0.6 * MM, 0, outline), mats.plate);
+  plate.receiveShadow = true;
+  const g = new THREE.Group(); // viewer space
+  if (side < 0) g.rotation.y = Math.PI;
+  root.add(g, plate);
+
+  const tools = makeTools(phone, g, W, H, D, cornerR);
+  // chassis rim so the plate reads as a machined mid-frame
+  for (const edge of [[0, 0, 1, 0.012], [0, 0.988, 1, 1], [0, 0, 0.018, 1], [0.982, 0, 1, 1]]) tools.box(tools.R(...edge), 1.6, M.chassis, 0, 0.2);
+  const battery = LAYOUTS[phone.look.backLayout]?.(tools, phone) ?? null;
   return { group: root, battery };
 }

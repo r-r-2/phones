@@ -17,7 +17,7 @@ const [n0, n1] = root.listNodes();
 n0.dispose();
 
 // measured on the model (world units): body box and centre
-const BODY = { x: [-0.1372, 0.3506], y: [-0.4995, 0.4995], z: [-0.0272, 0.0272] };
+const BODY = { x: [-0.1372, 0.3506], y: [-0.4995, 0.4995], z: [-0.0327, 0.0272] }; // z: front glass to the flat back, without the camera plateau
 const REAL = { w: 0.0719, h: 0.150, d: 0.00875 };
 const c = ['x', 'y', 'z'].map((k) => (BODY[k][0] + BODY[k][1]) / 2);
 const s = [REAL.w / (BODY.x[1] - BODY.x[0]), REAL.h / (BODY.y[1] - BODY.y[0]), REAL.d / (BODY.z[1] - BODY.z[0])];

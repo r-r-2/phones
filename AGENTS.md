@@ -23,15 +23,19 @@ npm run preview   # serve dist/ on :4173
 There is no test suite. Verify changes by running `npm run build`, then checking the page in a browser
 (or headless Playwright/Chromium with `--enable-unsafe-swiftshader`). `window.__showroom` exposes
 `goTo(i)`, `pickUp()`, `openUp()`, `toggleBattery()`, `closeUp()`, `putBack()`, `goOverhead()`, `goWork()`
-and `state` for scripted checks. Look at screenshots of any visual change — colours and lighting are easy to get wrong.
+and `state` for scripted checks. The page renders on demand: after changing the scene from a script, call
+`window.__showroom.requestRender()`. Look at screenshots of any visual change — colours and lighting are easy to get wrong.
 
 ## Map
 
 | File | Role |
 |---|---|
 | `src/data/phones.json` | All content: `personal` phones (in order), `work` phones (same shape, compared with each other), `next` (empty stand). |
-| `src/main.js` | Renderer, environment maps, stands/slots, camera rig, state machine (`browse → moving → held → open`, `overhead`), UI panels, input, analytics calls. |
-| `src/scene/phone.js` | Procedural phone exteriors. Per-design tables: `BEZELS`, `CORNER`; functions `addFrontDetails`, `buildBackDetails`, `addButtons`. Exports shared helpers (`MM`, `slab`, `lens`, `logoMesh`, `mats`). |
+| `src/main.js` | Entry: shared state, wiring, `window.__showroom`. |
+| `src/app/` | `stage` (renderer, env maps, lights, resize), `stands` (ring + work table, lazy interiors), `camera`, `navigation`, `handling` (pick up / open / battery), `input`, `loop` (render on demand), `motion`. |
+| `src/ui/` | `panels` (phone list, specs, controls, credit) and `toast` (toasts, first-load intro). |
+| `src/scene/phone.js` | Procedural phone exteriors. Per-design tables: `BEZELS`, `CORNER`; functions `addFrontDetails`, `buildBackDetails`, `addButtons`. Builds each phone; the interior is built on first `model.ensureInterior()`. |
+| `src/scene/kit.js` | Shared helpers: `MM`, `canvasTexture`, `rng`, `chrome`, `batwing`, `slab`, `lens`, `logoMesh`, `mats`, outline shapes, `photoMm`. Imports nothing from `phone.js`. |
 | `src/scene/slvr.js` | SLVR L7e exterior traced from its product photos (outline, front/back faces, chrome parts). |
 | `src/scene/karbonn.js` | Karbonn A7 body traced from its product photos: its own cross-section (glass, band, pebble back cover), faces and parts. Hooked in through `BODIES` in `phone.js`. |
 | `src/scene/motoe.js` | Moto E body traced from its product photos: flat glass on a black band, a domed soft-touch cover (radial height-map mesh with the Motorola dimple cut in), chrome grilles. Hooked in through `BODIES`. |
@@ -66,8 +70,8 @@ and `state` for scripted checks. Look at screenshots of any visual change — co
   Never ship a model's photo texture — the owner doesn't want photos pasted onto phones.
   Credit for such models lives in `look.modelCredit` and shows in the page footer — keep it.
 - Brand marks come only from Simple Icons (`simple-icons` package).
-- Colour accuracy: phone glass/plastic uses the neutral `metalEnv` (see `neutralMetals` in `main.js`) so the wooden room
-  doesn't tint the phones. Use `material.userData.envScale` / `keepEnv` rather than per-phone hacks.
+- Colour accuracy: phone glass/plastic uses the neutral `metalEnv` (see `neutralMetals` in `src/app/stage.js`) so the wooden room
+  doesn't tint the phones. That studio turns with the camera (`turnStudio` in `stage.js`), so a phone looks the same at every spot on the table. Use `material.userData.envScale` / `keepEnv` rather than per-phone hacks.
 - 2-space indent, semicolons, single quotes, small focused functions. Keep comments short and about *why*.
 
 ## Product rules (from the owner — don't change without asking)
@@ -90,7 +94,7 @@ and `state` for scripted checks. Look at screenshots of any visual change — co
 
 1. Add it to `personal` in `phones.json` (order = timeline order). Include `dimensionsMm`, `specs`, `look` (incl. a new
    `backLayout`), `teardown` (`openFrom`, `parts`), `details`, `source`, `logos`.
-2. Add the layout to `BEZELS`/`CORNER` and the three detail functions in `phone.js`, and a branch in `buildDetailedInterior`.
+2. Add the layout to `BEZELS`/`CORNER` and the three detail functions in `phone.js`, and a layout function in `interior.js`, listed in `LAYOUTS`.
 3. Stands and slots are laid out automatically (`SLOTS = personal.length + 1`).
 4. Build, screenshot browse / held (front + back) / open / battery-out views, fix, commit.
 

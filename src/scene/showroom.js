@@ -5,13 +5,13 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
-import { MM } from './phone.js';
+import { rng, canvasTexture } from './kit.js';
 
 export const TABLE = { height: 0.9, radius: 0.62, standRadius: 0.45 };
 export const WORK_TABLE = { center: new THREE.Vector3(1.9, 0, -3.3), height: 0.9, radius: 0.45, standRadius: 0.3 };
-export const STAND_LEAN = THREE.MathUtils.degToRad(11);
+const STAND_LEAN = THREE.MathUtils.degToRad(11);
 
-export const PALETTE = {
+const PALETTE = {
   floor: '#7A5436',   // smoked oak planks
   wall: '#D2B48C',    // light oak slats
   ceiling: '#EDE8E0',
@@ -24,92 +24,80 @@ const standMat = new THREE.MeshPhysicalMaterial({ color: PALETTE.stand, roughnes
 const metal = new THREE.MeshStandardMaterial({ color: '#C4C7CB', roughness: 0.22, metalness: 1 });
 
 // ---- procedural textures (no downloads needed) ----
-function rng(seed) { return () => ((seed = (seed * 16807) % 2147483647) / 2147483647); }
 
 /** Wood planks running left-right, with grain, tone variation and staggered joints. */
 function planksTexture({ base, planks = 8, S = 1024, seed = 7, joints = true, gap = 1.5, knots = true, grain = 1 }) {
-  const c = document.createElement('canvas');
-  c.width = c.height = S;
-  const g = c.getContext('2d');
-  g.fillStyle = base;
-  g.fillRect(0, 0, S, S);
-  const rnd = rng(seed);
-  const ph = S / planks;
-  for (let p = 0; p < planks; p++) {
-    const y0 = p * ph;
-    const tone = (rnd() - 0.5) * 30;
-    g.fillStyle = tone > 0 ? `rgba(255,225,190,${tone / 220})` : `rgba(40,25,10,${-tone / 180})`;
-    g.fillRect(0, y0, S, ph);
-    for (let i = 0; i < 55; i++) {
-      const y = y0 + rnd() * ph;
-      const amp = 1 + rnd() * 4, freq = 0.003 + rnd() * 0.008, off = rnd() * 10;
-      g.strokeStyle = `rgba(${50 + rnd() * 40},${30 + rnd() * 25},12,${(0.06 + rnd() * 0.14) * grain})`;
-      g.lineWidth = 0.6 + rnd() * 1.6;
-      g.beginPath();
-      for (let x = 0; x <= S; x += 12) {
-        const yy = y + Math.sin(x * freq + off) * amp;
-        if (x === 0) g.moveTo(x, yy); else g.lineTo(x, yy);
+  return canvasTexture(S, S, (g) => {
+    g.fillStyle = base;
+    g.fillRect(0, 0, S, S);
+    const rnd = rng(seed);
+    const ph = S / planks;
+    for (let p = 0; p < planks; p++) {
+      const y0 = p * ph;
+      const tone = (rnd() - 0.5) * 30;
+      g.fillStyle = tone > 0 ? `rgba(255,225,190,${tone / 220})` : `rgba(40,25,10,${-tone / 180})`;
+      g.fillRect(0, y0, S, ph);
+      for (let i = 0; i < 55; i++) {
+        const y = y0 + rnd() * ph;
+        const amp = 1 + rnd() * 4, freq = 0.003 + rnd() * 0.008, off = rnd() * 10;
+        g.strokeStyle = `rgba(${50 + rnd() * 40},${30 + rnd() * 25},12,${(0.06 + rnd() * 0.14) * grain})`;
+        g.lineWidth = 0.6 + rnd() * 1.6;
+        g.beginPath();
+        for (let x = 0; x <= S; x += 12) {
+          const yy = y + Math.sin(x * freq + off) * amp;
+          if (x === 0) g.moveTo(x, yy); else g.lineTo(x, yy);
+        }
+        g.stroke();
       }
-      g.stroke();
+      // knots
+      if (knots && rnd() > 0.6) {
+        const kx = rnd() * S, ky = y0 + ph / 2;
+        const rg = g.createRadialGradient(kx, ky, 0, kx, ky, ph * 0.25);
+        rg.addColorStop(0, 'rgba(40,22,8,0.45)'); rg.addColorStop(1, 'rgba(40,22,8,0)');
+        g.fillStyle = rg; g.fillRect(kx - ph, ky - ph, ph * 2, ph * 2);
+      }
+      g.fillStyle = 'rgba(20,12,4,0.55)';
+      g.fillRect(0, y0, S, gap);
+      if (joints) {
+        const jx = rnd() * S;
+        g.fillRect(jx, y0, gap, ph);
+      }
     }
-    // knots
-    if (knots && rnd() > 0.6) {
-      const kx = rnd() * S, ky = y0 + ph / 2;
-      const rg = g.createRadialGradient(kx, ky, 0, kx, ky, ph * 0.25);
-      rg.addColorStop(0, 'rgba(40,22,8,0.45)'); rg.addColorStop(1, 'rgba(40,22,8,0)');
-      g.fillStyle = rg; g.fillRect(kx - ph, ky - ph, ph * 2, ph * 2);
-    }
-    g.fillStyle = 'rgba(20,12,4,0.55)';
-    g.fillRect(0, y0, S, gap);
-    if (joints) {
-      const jx = rnd() * S;
-      g.fillRect(jx, y0, gap, ph);
-    }
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 8;
-  return t;
+  }, { repeat: true });
 }
 
 /** White marble with soft grey veins. */
 function marbleTexture() {
   const S = 1024;
-  const c = document.createElement('canvas');
-  c.width = c.height = S;
-  const g = c.getContext('2d');
-  g.fillStyle = PALETTE.marble;
-  g.fillRect(0, 0, S, S);
-  const rnd = rng(19);
-  // cloudy base
-  for (let i = 0; i < 60; i++) {
-    const x = rnd() * S, y = rnd() * S, r = 60 + rnd() * 220;
-    const rg = g.createRadialGradient(x, y, 0, x, y, r);
-    rg.addColorStop(0, `rgba(180,176,170,${0.04 + rnd() * 0.05})`); rg.addColorStop(1, 'rgba(180,176,170,0)');
-    g.fillStyle = rg; g.fillRect(x - r, y - r, r * 2, r * 2);
-  }
-  // veins
-  const vein = (w, a) => {
-    let x = rnd() * S, y = rnd() * S * 0.2 - S * 0.1;
-    g.strokeStyle = `rgba(110,106,100,${a})`;
-    g.lineWidth = w;
-    g.beginPath(); g.moveTo(x, y);
-    while (y < S * 1.1) {
-      x += (rnd() - 0.4) * 60; y += 20 + rnd() * 40;
-      g.lineTo(x, y);
+  return canvasTexture(S, S, (g) => {
+    g.fillStyle = PALETTE.marble;
+    g.fillRect(0, 0, S, S);
+    const rnd = rng(19);
+    // cloudy base
+    for (let i = 0; i < 60; i++) {
+      const x = rnd() * S, y = rnd() * S, r = 60 + rnd() * 220;
+      const rg = g.createRadialGradient(x, y, 0, x, y, r);
+      rg.addColorStop(0, `rgba(180,176,170,${0.04 + rnd() * 0.05})`); rg.addColorStop(1, 'rgba(180,176,170,0)');
+      g.fillStyle = rg; g.fillRect(x - r, y - r, r * 2, r * 2);
     }
-    g.stroke();
-  };
-  g.filter = 'blur(3px)';
-  for (let i = 0; i < 6; i++) vein(1.5 + rnd() * 3, 0.14 + rnd() * 0.1);
-  g.filter = 'blur(0.6px)';
-  for (let i = 0; i < 10; i++) vein(0.6 + rnd() * 1.0, 0.1 + rnd() * 0.1);
-  g.filter = 'none';
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
+    // veins
+    const vein = (w, a) => {
+      let x = rnd() * S, y = rnd() * S * 0.2 - S * 0.1;
+      g.strokeStyle = `rgba(110,106,100,${a})`;
+      g.lineWidth = w;
+      g.beginPath(); g.moveTo(x, y);
+      while (y < S * 1.1) {
+        x += (rnd() - 0.4) * 60; y += 20 + rnd() * 40;
+        g.lineTo(x, y);
+      }
+      g.stroke();
+    };
+    g.filter = 'blur(3px)';
+    for (let i = 0; i < 6; i++) vein(1.5 + rnd() * 3, 0.14 + rnd() * 0.1);
+    g.filter = 'blur(0.6px)';
+    for (let i = 0; i < 10; i++) vein(0.6 + rnd() * 1.0, 0.1 + rnd() * 0.1);
+    g.filter = 'none';
+  });
 }
 
 let marbleMat = null;
@@ -130,14 +118,14 @@ function roundTable(radius, height) {
  * A display stand. Its group origin sits on the table top; `mount` is where
  * the phone's centre goes (already leaned back). The stand faces +z.
  */
-export function makeStand(phoneH = 0.13) {
+export function makeStand(phoneH, phoneD) {
   const g = new THREE.Group();
   const base = new THREE.Mesh(new RoundedBoxGeometry(0.075, 0.012, 0.06, 4, 0.004), standMat);
   base.position.y = 0.0065; // 0.5 mm clear of the table top
   base.castShadow = true; base.receiveShadow = true;
   const POST = 0.032;
   const post = new THREE.Mesh(new THREE.CylinderGeometry(0.0032, 0.0032, POST, 20), metal);
-  post.position.set(0, 0.012 + POST / 2, -0.008);
+  post.position.set(0, 0.012 + POST / 2, -0.0115); // behind the pad, so it never runs into the phone
   post.castShadow = true;
   const cradle = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.03, 0.004, 3, 0.0015), metal);
   cradle.position.set(0, 0.012 + POST, -0.008);
@@ -145,7 +133,8 @@ export function makeStand(phoneH = 0.13) {
   g.add(base, post, cradle);
   const mount = new THREE.Object3D();
   const lift = phoneH * 0.5 - (POST - 0.004);
-  mount.position.set(0, 0.012 + POST + Math.cos(STAND_LEAN) * lift, -0.008 - Math.sin(STAND_LEAN) * lift + 0.006);
+  const toCentre = (phoneD / 2 + 0.002) / Math.cos(STAND_LEAN); // the phone's back rests on the 4 mm pad's face
+  mount.position.set(0, 0.012 + POST + Math.cos(STAND_LEAN) * lift, -0.008 - Math.sin(STAND_LEAN) * lift + toCentre);
   mount.rotation.x = -STAND_LEAN;
   g.add(mount);
   g.userData.mount = mount;
@@ -238,5 +227,3 @@ export function placeOnTable(stand, center, tableH, radius, angle) {
   stand.position.set(center.x + Math.sin(angle) * radius, tableH, center.z + Math.cos(angle) * radius);
   stand.rotation.y = angle;
 }
-
-export { MM };
